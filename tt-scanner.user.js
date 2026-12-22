@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.1.1
+// @version      9.1.2
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @run-at       document-idle
@@ -805,7 +805,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.1.1",
+      t = "9.1.2",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -964,7 +964,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.1.1)",
+          "TT-scanner kører (v9.1.2)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1143,6 +1143,21 @@
             )),
           n.p);
     }
+    // Har en kamp i ligaen forladt live-listen siden sidst, er den slut, og dagens liste skal hentes igen med det samme.
+    var varLive = {};
+    function slut(liga, live) {
+      if (!live || !live.events) return false;
+      var nu = {},
+        foer = varLive[liga] || {};
+      live.events.forEach(function (x) {
+        if (x.tournament && x.tournament.uniqueTournament && x.tournament.uniqueTournament.id === liga && x.status && "inprogress" === x.status.type)
+          nu[x.id] = 1;
+      });
+      varLive[liga] = nu;
+      return Object.keys(foer).some(function (id) {
+        return !nu[id];
+      });
+    }
     function D(e) {
       var t = [-1, 0, 1].map(function (t) {
         return (
@@ -1177,15 +1192,28 @@
                 t.tournament.uniqueTournament.id === e &&
                 (o = !0);
             }),
-          o && Date.now() - r.at > 6e4 && delete p.day[t[1]],
-          Promise.all([_(t[0], 36e5), _(t[1], 3e5), _(t[2], 36e5)]).then(function (t) {
-            t.push(n);
+          (slut(e, n) || (o && Date.now() - r.at > 5e4)) && r && (r.at = 0),
+          Promise.all([_(t[0], 36e5), _(t[1], 3e5), _(t[2], 36e5)]).then(function (q) {
+            var lister = [0, 1, 2]
+              .map(function (x) {
+                return { at: (p.day[t[x]] || {}).at || 0, j: q[x] };
+              })
+              .concat({ at: p.liveAt, j: n })
+              .sort(function (x, y) {
+                return x.at - y.at;
+              });
+            t = lister.map(function (x) {
+              return x.j;
+            });
             var i = {};
             return (
               t.forEach(function (t) {
                 ((t && t.events) || []).forEach(function (t) {
                   if (t.tournament && t.tournament.uniqueTournament && t.tournament.uniqueTournament.id === e && t.homeTeam && t.awayTeam) {
                     var n = t.status && t.status.type;
+                    if ("canceled" === n || "postponed" === n) delete i[t.id];
+                    // en faerdig kamp kan ikke blive ufaerdig igen, selv om en liste halter efter
+                    if (i[t.id] && B(i[t.id]) && "finished" !== n) return;
                     "canceled" !== n &&
                       "postponed" !== n &&
                       (i[t.id] = {
