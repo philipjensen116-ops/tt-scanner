@@ -1,0 +1,1749 @@
+// ==UserScript==
+// @name         TT-scanner
+// @namespace    tt-scanner
+// @version      9.0.1
+// @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
+// @match        https://www.sofascore.com/*
+// @run-at       document-idle
+// @noframes
+// @updateURL    https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-scanner.user.js
+// @downloadURL  https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-scanner.user.js
+// @grant        none
+// ==/UserScript==
+(function () {
+  // Hele scanneren ligger i start(), som koerer een gang i den fane, der har laasen.
+  function start() {
+    var LIG,
+      PAUSE = 0;
+    var NOW = function () {
+      return Date.now();
+    };
+    var OPG0 = {
+      414763: "Budik B.",
+      448100: "Kosacky A.",
+      449173: "Jachym S.",
+      466093: "Cerveny Jr T.",
+      480752: "Moravec B.",
+      483204: "Jokiel P.",
+      514316: "Nadvornik V.",
+      1077741: "Kolbusovsky M.",
+      1079431: "Tlusty M.",
+    };
+    var OPG2 = {
+      351288: "Cernota F.",
+      409918: "Skokan V.",
+      410039: "Hejda Jr V.",
+      411420: "Jakubsky F.",
+      414763: "Budik B.",
+      422788: "Teiml M.",
+      457058: "Dvorak J.",
+      466093: "Cerveny Jr T.",
+      475751: "Nykl Vaclav",
+      480754: "Vosyka L.",
+      481372: "Bartik T.",
+      481648: "Niezgoda R.",
+      484951: "Krupnik J.",
+      507169: "Velky Junior D.",
+    };
+    // ---------- 9.0: muligt spil, log og natlig kontrol ----------
+    function LS_get(k, d) {
+      try {
+        var v = JSON.parse(localStorage.getItem(k) || "null");
+        return v == null ? d : v;
+      } catch (e) {
+        return d;
+      }
+    }
+    function LS_set(k, v) {
+      try {
+        localStorage.setItem(k, JSON.stringify(v));
+      } catch (e) {}
+    }
+    // En finale/bronzekamp er begge spilleres foerste kamp efter puljen. Ellers er det en ny pulje.
+    function foerstEfter(liste, t5, n) {
+      return !liste.some(function (g) {
+        return g.id !== n.id && g.t > t5 && g.t < n.t && (g.h === n.h || g.a === n.h || g.h === n.a || g.a === n.a);
+      });
+    }
+    function alle(q) {
+      return q.d.concat(q.b, q.p, q.c, q.f).filter(function (s) {
+        return s.type !== "R2X" && s.type !== "E31";
+      });
+    }
+    // Kampe, hvor EN kamp mangler at blive afgjort, foer der er et spil. Resultatet afproeves begge veje
+    // med de samme regler som de rigtige spil (3-1, saa omkamp-reglerne efter 3-2 og 3-0 ikke taeller med).
+    function mulige(ligaer) {
+      var now = NOW() / 1e3,
+        out = [];
+      [0, 2, 3].forEach(function (k) {
+        var ev = ligaer[k].filter(function (e) {
+          return Math.abs(e.t - now) < 28800;
+        });
+        var run = function (liste) {
+          var a = [[], [], [], []];
+          a[k] = liste;
+          return alle(classify(a));
+        };
+        var kendt = {};
+        run(ev).forEach(function (s) {
+          kendt[s.e.id + s.type] = 1;
+        });
+        ev.forEach(function (g) {
+          if ((g.st !== "notstarted" && g.st !== "inprogress") || g.t < now - 3600 || g.t > now + 5400) return;
+          var grene = [],
+            S = {};
+          S[g.h] = S[g.a] = 1;
+          ev.forEach(function (e) {
+            if (Math.abs(e.t - g.t) < 21600 && (e.h === g.h || e.h === g.a || e.a === g.h || e.a === g.a)) S[e.h] = S[e.a] = 1;
+          });
+          var naere = ev.filter(function (e) {
+            return S[e.h] || S[e.a];
+          });
+          [1, 2].forEach(function (w) {
+            var l2 = naere.map(function (e) {
+              return e === g ? Object.assign({}, g, { st: "finished", w: w, hc: w === 1 ? 3 : 1, ac: w === 1 ? 1 : 3 }) : e;
+            });
+            run(l2).forEach(function (s) {
+              if (!kendt[s.e.id + s.type] && s.e.id !== g.id && s.e.st === "notstarted" && s.e.t > now) grene.push({ w: w, s: s });
+            });
+          });
+          if (grene.length) out.push({ g: g, grene: grene });
+        });
+      });
+      return out;
+    }
+    // Uafhaengig facit-liste: gaar baglaens fra hver faerdige kamp i stedet for forlaens fra puljens start.
+    function facit(ev, liga, fra, til) {
+      var out = [],
+        by = {};
+      ev = ev.slice().sort(function (x, y) {
+        return x.t - y.t || x.id - y.id;
+      });
+      ev.forEach(function (e, i) {
+        e.i = i;
+        [e.h, e.a].forEach(function (p) {
+          (by[p] = by[p] || []).push(e);
+        });
+      });
+      var mod = function (g, p) {
+        return g.h === p ? g.a : g.h;
+      };
+      var sidste = function (p, e, n) {
+        return by[p]
+          .filter(function (g) {
+            return g.i < e.i && e.t - g.t < 21600;
+          })
+          .slice(-n);
+      };
+      var vundet = function (gs, p) {
+        return gs.filter(function (g) {
+          return M(g) === p;
+        }).length;
+      };
+      var ens = function (x, y) {
+        return x.slice().sort().join() === y.slice().sort().join();
+      };
+      // alle indbyrdes par findes i tidsrummet, og ingen af spillerne moeder andre imens
+      var lukket = function (P, t0, t1) {
+        var par = {},
+          rent = true;
+        ev.forEach(function (g) {
+          if (g.t < t0 || g.t > t1) return;
+          var x = P.indexOf(g.h) >= 0,
+            y = P.indexOf(g.a) >= 0;
+          if (x && y) par[I(g)] = Math.min(par[I(g)] || 1e12, g.t);
+          else if ((x || y) && B(g)) rent = false;
+        });
+        return { par: par, n: Object.keys(par).length, rent: rent };
+      };
+      // hvor mange indbyrdes kampe er spillet i traek foer e (4-5 = sidste puljerunde, 6-7 = finale/bronze)
+      var plads = function (P, e) {
+        var n = 0,
+          t = e.t;
+        for (var i = e.i - 1; i >= 0 && t - ev[i].t <= 2700; i--)
+          if (P.indexOf(ev[i].h) >= 0 && P.indexOf(ev[i].a) >= 0) {
+            n++;
+            t = ev[i].t;
+          }
+        return n;
+      };
+      ev.forEach(function (e) {
+        if (e.t < fra || e.t >= til || !B(e)) return;
+        var add = function (type, hjemme) {
+          out.push({ e: e, type: type, pick: hjemme ? e.hn : e.an });
+        };
+        var H2 = sidste(e.h, e, 2),
+          A2 = sidste(e.a, e, 2);
+        var oh = H2.map(function (g) {
+            return mod(g, e.h);
+          }),
+          oa = A2.map(function (g) {
+            return mod(g, e.a);
+          });
+        if (liga !== 1 && H2.length === 2 && A2.length === 2 && oh[0] !== oh[1] && ens(oh, oa) && oh.indexOf(e.a) < 0 && H2.concat(A2).every(B)) {
+          var P = [e.h, e.a].concat(oh),
+            t0 = Math.min(H2[0].t, A2[0].t);
+          var xy = by[oh[0]].filter(function (g) {
+            return mod(g, oh[0]) === oh[1] && g.t >= t0 && g.t < e.t + 7200;
+          })[0];
+          if (xy && xy.t >= Math.max(H2[1].t, A2[1].t)) {
+            var L4 = lukket(P, t0, Math.max(e.t, xy.t)),
+              a = vundet(H2, e.h),
+              b = vundet(A2, e.a);
+            if (L4.n === 6 && L4.rent && plads(P, e) < 6) {
+              if (liga === 0) {
+                if (a === 2 && b === 2 && !(w(OPG2, e.a) && !w(OPG2, e.h))) add("R2", false);
+                if (a + b === 1) add("R1", a === 1);
+                if (a === 0 && b === 2 && w(OPG0, e.h) && !w(OPG2, e.a)) add("G02", false);
+                if (b === 0 && a === 2 && w(OPG0, e.a) && !w(OPG2, e.h)) add("G02", true);
+                if (a === 2 && b === 1 && w(OPG2, e.h)) add("G21", false);
+                if (b === 2 && a === 1 && w(OPG2, e.a)) add("G21", true);
+              }
+              if (liga === 2 && a + b === 3) add("SD", a === 1);
+              if (liga === 3) {
+                if (a === b && a !== 1) add("LS", false);
+                if (a + b === 1) add("LR1", a === 1);
+              }
+            }
+          }
+        }
+        if (liga === 2 || liga === 3) {
+          var H3 = sidste(e.h, e, 3),
+            A3 = sidste(e.a, e, 3);
+          if (H3.length === 3 && A3.length === 3 && H3.concat(A3).every(B)) {
+            var o3 = H3.map(function (g) {
+                return mod(g, e.h);
+              }),
+              q3 = A3.map(function (g) {
+                return mod(g, e.a);
+              }),
+              t3 = Math.min(H3[0].t, A3[0].t);
+            var a3 = vundet(H3, e.h),
+              b3 = vundet(A3, e.a);
+            if (o3.indexOf(e.a) < 0 && ens(o3, q3) && new Set(o3).size === 3 && ((a3 === 2 && b3 === 0) || (a3 === 0 && b3 === 2))) {
+              var L5 = lukket([e.h, e.a].concat(o3), t3, e.t);
+              if (L5.rent && L5.n >= 8) add(liga === 2 ? "S5" : "LS5", a3 === 2);
+            }
+            var m = H3.filter(function (g) {
+              return mod(g, e.h) === e.a;
+            })[0];
+            if (m && ens(o3.concat(e.h), q3.concat(e.a)) && new Set(o3).size === 3) {
+              var L6 = lukket([e.h].concat(o3), t3 - 2400, e.t - 1),
+                slut = Math.max.apply(
+                  null,
+                  Object.keys(L6.par).map(function (k) {
+                    return L6.par[k];
+                  }),
+                );
+              var lav = Math.min(m.hc, m.ac);
+              if (L6.n === 6 && L6.rent && e.t - slut <= 10800) {
+                if (liga === 2 && lav === 2) add("SR32", M(m) !== e.h);
+                if (liga === 3 && lav === 0) add("LR30", M(m) === e.h);
+              }
+            }
+          }
+        }
+      });
+      if (liga === 1)
+        ev.forEach(function (e) {
+          // TT Elite: samme regel som scanneren, men paa den faerdigspillede dag
+          if (e.t < fra || e.t >= til || !B(e)) return;
+          var kopi = ev.map(function (g) {
+            return g.id === e.id ? Object.assign({}, g, { st: "notstarted", w: null }) : g;
+          });
+          var gem = NOW;
+          NOW = function () {
+            return e.t * 1e3 - 6e4;
+          };
+          try {
+            classify([[], kopi, [], []]).b.forEach(function (s) {
+              if (s.e.id === e.id) out.push({ e: e, type: s.type, pick: s.pick });
+            });
+          } finally {
+            NOW = gem;
+          }
+        });
+      return out;
+    }
+    // ---------- beskeder ----------
+    var NAVN = {
+      R1: "R1",
+      R2: "R2",
+      E32: "TT Elite E32",
+      G02: "Opgiverspil",
+      G21: "Opgiverspil",
+      SD: "Setka ①",
+      S5: "Setka ②",
+      SR32: "Setka ③",
+      LS: "Liga Pro Ⓐ",
+      LR1: "Liga Pro Ⓑ",
+      LS5: "Liga Pro Ⓒ",
+      LR30: "Liga Pro Ⓓ",
+    };
+    var MULMODE = ["lyd", "stille", "fra"],
+      MULTXT = { lyd: "Mulige spil: med lyd", stille: "Mulige spil: lydløst", fra: "Mulige spil: fra" };
+    function mulMode() {
+      var v = LS_get("ttMulige", "lyd");
+      return MULMODE.indexOf(v) >= 0 ? v : "lyd";
+    }
+    function link(e) {
+      return e.slug && e.cid ? "\nhttps://www.sofascore.com/table-tennis/match/" + e.slug + "/" + e.cid + "#id:" + e.id : "";
+    }
+    function oddsFor(s) {
+      return s.o && s.o.pre ? (s.pickHome ? s.o.pre[0] : s.o.pre[1]) : null;
+    }
+    function forLav(s) {
+      var od = oddsFor(s),
+        min = mindste(s.type);
+      return od != null && min != null && od < min;
+    }
+    function sendMulige(ligaer) {
+      if (mulMode() === "fra") return Promise.resolve();
+      var nye = mulige(ligaer).filter(function (x) {
+        return !sendt("mul|" + x.g.id);
+      });
+      return Promise.all(
+        nye.map(function (x) {
+          return Promise.all(
+            x.grene.map(function (b) {
+              return H(b.s.e.id, false).then(function (o) {
+                b.s.o = o;
+              });
+            }),
+          ).then(function () {
+            // samme spil uanset vinder staar som en linje
+            var set = {},
+              linjer = [];
+            x.grene.forEach(function (b) {
+              var k = b.s.e.id + b.s.type + b.s.pick;
+              if (set[k]) set[k].begge = true;
+              else linjer.push((set[k] = { b: b, begge: false }));
+            });
+            linjer = linjer
+              .filter(function (z) {
+                return !forLav(z.b.s);
+              })
+              .sort(function (p, q) {
+                return p.b.s.e.t - q.b.s.e.t;
+              });
+            if (!linjer.length) return;
+            var tider = linjer
+              .map(function (z) {
+                return R(z.b.s.e.t);
+              })
+              .filter(function (v, i, a) {
+                return a.indexOf(v) === i;
+              });
+            var txt = linjer
+              .map(function (z) {
+                var s = z.b.s,
+                  od = oddsFor(s);
+                return (
+                  "• " +
+                  (z.begge ? "Uanset hvem der vinder" : "Hvis " + (z.b.w === 1 ? x.g.hn : x.g.an) + " vinder") +
+                  ": spil " +
+                  s.pick +
+                  " kl. " +
+                  R(s.e.t) +
+                  " (" +
+                  s.e.hn +
+                  " – " +
+                  s.e.an +
+                  ", " +
+                  NAVN[s.type] +
+                  ") | " +
+                  indsats(s.type) +
+                  (od ? " | odds nu " + od : "")
+                );
+              })
+              .join("\n");
+            j(
+              "mul|" + x.g.id,
+              "Muligt spil kl. " + tider.join(" / "),
+              "Afgøres af " +
+                x.g.hn +
+                " – " +
+                x.g.an +
+                (x.g.st === "inprogress" ? " (i gang)" : " kl. " + R(x.g.t)) +
+                "\n" +
+                txt +
+                link(linjer[0].b.s.e),
+              mulMode() === "stille",
+            );
+          });
+        }),
+      );
+    }
+    function sendt(k) {
+      return !!(window.__ttAlerted[k] || LS_get("ttAlerted", {})[k]);
+    }
+    function husk(k) {
+      var a = LS_get("ttAlerted", {}),
+        nu = Date.now();
+      Object.keys(a).forEach(function (x) {
+        if (nu - a[x] > 1296e5) delete a[x];
+      });
+      a[k] = nu;
+      window.__ttAlerted[k] = 1;
+      LS_set("ttAlerted", a);
+    }
+    // ---------- log og natlig kontrol ----------
+    function logSpil(s) {
+      var L = LS_get("ttLog", []).filter(function (x) {
+        return Date.now() - x.at < 2592e5;
+      });
+      L.push({ id: s.e.id, t: s.e.t, type: s.type, pick: s.pick, navn: s.e.hn + " – " + s.e.an, at: Date.now() });
+      LS_set("ttLog", L);
+    }
+    function hjerteslag(ver) {
+      var g = LS_get("ttHeartbeat", null),
+        nu = Date.now();
+      if (!LS_get("ttLogStart", 0)) LS_set("ttLogStart", nu);
+      else if (g && g.t && nu - g.t > 3e5) {
+        var P = LS_get("ttPauser", []).filter(function (x) {
+          return nu - x[1] < 2592e5;
+        });
+        P.push([g.t, nu]);
+        LS_set("ttPauser", P);
+      }
+      LS_set("ttHeartbeat", { ver: ver, t: nu, loaded: Math.round(performance.timeOrigin) });
+    }
+    function dato(ms) {
+      return new Date(ms).toLocaleDateString("sv-SE", { timeZone: "Europe/Copenhagen" });
+    }
+    function midnat(d) {
+      // midnat i Koebenhavn paa datoen d, baade sommer- og vintertid
+      var u = Date.parse(d + "T00:00:00Z");
+      return dato(u - 72e5) === d ? u - 72e5 : u - 36e5;
+    }
+    var kontrolNaeste = 0;
+    function kontrol() {
+      var nu = Date.now(),
+        iDag = dato(nu),
+        til = midnat(iDag),
+        dag = dato(til - 36e5),
+        fra = midnat(dag);
+      if (nu < til + 108e5 || nu < kontrolNaeste || LS_get("ttKontrol", "") === dag) return;
+      var start = LS_get("ttLogStart", nu);
+      if (start > til - 36e5) return LS_set("ttKontrol", dag);
+      kontrolNaeste = nu + 18e5; // fejler hentningen, proeves der igen om en halv time
+      var delvis = start > fra;
+      if (delvis) fra = start;
+      var dage = [dato(midnat(dag) - 36e5), dag, iDag],
+        lig = [];
+      var opgaver = [];
+      [15005, 19041, 15004, 19039].forEach(function (u, k) {
+        lig[k] = [];
+        dage.forEach(function (d) {
+          opgaver.push([u, k, d]);
+        });
+      });
+      return opgaver
+        .reduce(function (foer, o) {
+          return foer
+            .then(function () {
+              return L("/api/v1/unique-tournament/" + o[0] + "/scheduled-events/" + o[2]);
+            })
+            .then(function (r) {
+              if (r && r.events) lig[o[1]] = lig[o[1]].concat(r.events);
+              return new Promise(function (ok) {
+                setTimeout(ok, 1500);
+              });
+            });
+        }, Promise.resolve())
+        .then(function () {
+          rapport(
+            lig.map(function (ev, k) {
+              return tilKampe(ev, [15005, 19041, 15004, 19039][k]);
+            }),
+            dag,
+            fra,
+            til,
+            delvis,
+          );
+        })
+        .catch(function () {});
+    }
+    function rapport(lig, dag, fra, til, delvis) {
+      var F = {},
+        G = {},
+        kendt = {},
+        mangler = [],
+        slukket = [],
+        forkerte = [];
+      lig.forEach(function (ev, k) {
+        ev.forEach(function (e) {
+          kendt[e.id] = e;
+        });
+        facit(ev, k, fra / 1e3, til / 1e3).forEach(function (s) {
+          F[s.e.id + s.type] = s;
+        });
+      });
+      LS_get("ttLog", []).forEach(function (x) {
+        G[x.id + x.type] = x;
+      });
+      var P = LS_get("ttPauser", []);
+      Object.keys(F).forEach(function (k) {
+        if (G[k] && G[k].pick === F[k].pick) return;
+        var s = F[k],
+          t = s.e.t * 1e3 - 3e5,
+          linje = R(s.e.t) + " " + NAVN[s.type] + ": " + s.pick + " (" + s.e.hn + " – " + s.e.an + ")";
+        (P.some(function (p) {
+          return p[0] < t && p[1] > t;
+        })
+          ? slukket
+          : mangler
+        ).push(linje);
+      });
+      Object.keys(G).forEach(function (k) {
+        var x = G[k],
+          e = kendt[x.id];
+        if (x.t * 1e3 < fra || x.t * 1e3 >= til || !e || !B(e)) return;
+        if (!F[k] || F[k].pick !== x.pick) forkerte.push(R(x.t) + " " + NAVN[x.type] + ": " + x.pick + " (" + x.navn + ")");
+      });
+      var n = Object.keys(F).length,
+        fejl = mangler.length + slukket.length + forkerte.length;
+      var liste = function (navn, a) {
+        return a.length ? "\n" + navn + " (" + a.length + "):\n" + a.slice(0, 12).join("\n") + (a.length > 12 ? "\n…" : "") : "";
+      };
+      LS_set("ttKontrol", dag);
+      b(
+        "Kontrol af " + dag.slice(8) + "." + dag.slice(5, 7) + ".: " + (fejl ? fejl + (fejl === 1 ? " afvigelse" : " afvigelser") : "alt stemmer"),
+        n +
+          " spil efter reglerne" +
+          (delvis ? " fra kl. " + R(fra / 1e3) : "") +
+          ", " +
+          (n - mangler.length - slukket.length) +
+          " blev meldt rigtigt." +
+          liste("Ikke meldt, scanneren var slukket", slukket) +
+          liste("Ikke meldt, mulig fejl i scanneren", mangler) +
+          liste("Meldt, men passer ikke med reglerne", forkerte),
+        true,
+      );
+    }
+
+    function classify(e) {
+      var LISTER = e;
+      var n = e[0],
+        i = e[1],
+        r = e[2],
+        s = e[3],
+        d = [],
+        u = [],
+        p = [],
+        c = [],
+        f = [];
+      F(n).forEach(function (e) {
+        var t = e.rr,
+          n = t.slice(0, 4).filter(B).length,
+          i = {};
+        (e.P.forEach(function (e) {
+          i[e] = 0;
+        }),
+          t.slice(0, 4).forEach(function (e) {
+            B(e) && i[M(e)]++;
+          }),
+          t.slice(4).forEach(function (e) {
+            if ("finished" !== e.st)
+              if (n < 4) u.push({ e: e, m4: t[3] });
+              else {
+                var r = i[e.h],
+                  o = i[e.a];
+                (2 === r && 2 === o
+                  ? w(OPG2, e.a) && !w(OPG2, e.h)
+                    ? d.push({ e: e, type: "R2X", why: "begge 2-0", pick: e.an, pickHome: !1 })
+                    : d.push({ e: e, type: "R2", why: "begge 2-0", pick: e.an, pickHome: !1, giver: w(OPG2, e.h) && !w(OPG2, e.a) ? e.hn : "" })
+                  : ((1 === r && 0 === o) || (0 === r && 1 === o)) &&
+                    d.push({
+                      e: e,
+                      type: "R1",
+                      why: "1-1 mod 0-2",
+                      pick: 1 === r ? e.hn : e.an,
+                      pickHome: 1 === r,
+                      giver: 0 === r && w(OPG0, e.h) ? e.hn : 0 === o && w(OPG0, e.a) ? e.an : "",
+                    }),
+                  [
+                    [e.h, e.hn, r, e.a, e.an, o, !1],
+                    [e.a, e.an, o, e.h, e.hn, r, !0],
+                  ].forEach(function (t) {
+                    var n = t[0],
+                      i = t[1],
+                      r = t[2],
+                      o = t[3],
+                      s = t[4],
+                      d = t[5],
+                      u = t[6];
+                    (0 === r &&
+                      2 === d &&
+                      w(OPG0, n) &&
+                      !w(OPG2, o) &&
+                      p.push({ e: e, type: "G02", why: "opgiver " + i + " (0-2) mod 2-0", pick: s, pickHome: u }),
+                      2 === r &&
+                        1 === d &&
+                        w(OPG2, n) &&
+                        p.push({ e: e, type: "G21", why: "opgiver " + i + " (2-0) mod 1-1", pick: s, pickHome: u }));
+                  }));
+              }
+          }));
+      });
+      var h = NOW() / 1e3;
+      (F(r).forEach(function (e) {
+        var t = e.rr,
+          n = t.slice(0, 4).filter(B).length,
+          i = {};
+        (e.P.forEach(function (e) {
+          i[e] = 0;
+        }),
+          t.slice(0, 4).forEach(function (e) {
+            B(e) && i[M(e)]++;
+          }),
+          4 === n &&
+            t.slice(4).forEach(function (e) {
+              if ("finished" !== e.st) {
+                var t = i[e.h],
+                  n = i[e.a];
+                ((1 === t && 2 === n) || (2 === t && 1 === n)) &&
+                  c.push({ e: e, type: "SD", why: "1-1 mod 2-0", pick: 1 === t ? e.hn : e.an, pickHome: 1 === t });
+              }
+            }),
+          t.every(B) &&
+            r.forEach(function (n) {
+              if (!(
+                ("notstarted" !== n.st && "inprogress" !== n.st) ||
+                n.t <= t[5].t ||
+                n.t > t[5].t + 10800 ||
+                n.t > h + 10800 ||
+                !foerstEfter(LISTER[2], t[5].t, n) ||
+                e.P.indexOf(n.h) < 0 ||
+                e.P.indexOf(n.a) < 0
+              )) {
+                var i = t.find(function (e) {
+                  return I(e) === I(n);
+                });
+                if (i) {
+                  var r = Math.min(i.hc, i.ac),
+                    o = M(i),
+                    a = i.hn + " " + i.hc + "-" + i.ac + " " + i.an;
+                  if (2 === r) {
+                    var l = o === i.h ? i.a : i.h;
+                    c.push({ e: n, type: "SR32", why: "omkamp efter 3-2 (" + a + ")", pick: l === n.h ? n.hn : n.an, pickHome: l === n.h });
+                  }
+                }
+              }
+            }));
+      }),
+        (c = c.concat(C(r))));
+      var v = NOW() / 1e3;
+      (F(s).forEach(function (e) {
+        var t = e.rr,
+          n = t.slice(0, 4).filter(B).length,
+          i = {};
+        (e.P.forEach(function (e) {
+          i[e] = 0;
+        }),
+          t.slice(0, 4).forEach(function (e) {
+            B(e) && i[M(e)]++;
+          }),
+          4 === n &&
+            t.slice(4).forEach(function (e) {
+              if ("finished" !== e.st) {
+                var t = i[e.h],
+                  n = i[e.a];
+                t !== n || (2 !== t && 0 !== t)
+                  ? ((1 === t && 0 === n) || (0 === t && 1 === n)) &&
+                    f.push({ e: e, type: "LR1", why: "1-1 mod 0-2", pick: 1 === t ? e.hn : e.an, pickHome: 1 === t })
+                  : f.push({ e: e, type: "LS", why: (2 === t ? "2-0 mod 2-0" : "0-2 mod 0-2") + " (samme stilling)", pick: e.an, pickHome: !1 });
+              }
+            }),
+          t.every(B) &&
+            s.forEach(function (n) {
+              if (!(
+                ("notstarted" !== n.st && "inprogress" !== n.st) ||
+                n.t <= t[5].t ||
+                n.t > t[5].t + 10800 ||
+                n.t > v + 10800 ||
+                !foerstEfter(LISTER[3], t[5].t, n) ||
+                e.P.indexOf(n.h) < 0 ||
+                e.P.indexOf(n.a) < 0
+              )) {
+                var i = t.find(function (e) {
+                  return I(e) === I(n);
+                });
+                if (i && 0 === Math.min(i.hc, i.ac)) {
+                  var r = M(i);
+                  f.push({
+                    e: n,
+                    type: "LR30",
+                    why: "omkamp efter 3-0 (" + i.hn + " " + i.hc + "-" + i.ac + " " + i.an + ")",
+                    pick: r === n.h ? n.hn : n.an,
+                    pickHome: r === n.h,
+                  });
+                }
+              }
+            }));
+      }),
+        (f = f.concat(C(s, "LS5"))));
+      var g,
+        k,
+        y,
+        b = ((g = i),
+        (k = NOW() / 1e3),
+        (y = []),
+        g.forEach(function (e) {
+          if (!(("notstarted" !== e.st && "inprogress" !== e.st) || e.t > k + 10800)) {
+            var t = g.filter(function (t) {
+                return Math.abs(t.t - e.t) < 43200;
+              }),
+              n = {};
+            ((n[e.h] = 1),
+              (n[e.a] = 1),
+              t.forEach(function (t) {
+                (t.h !== e.h && t.a !== e.h && t.h !== e.a && t.a !== e.a) || ((n[t.h] = 1), (n[t.a] = 1));
+              }));
+            var i = Object.keys(n).map(Number);
+            if (6 === i.length) {
+              for (
+                var r = t.filter(function (e) {
+                    return i.indexOf(e.h) >= 0 && i.indexOf(e.a) >= 0;
+                  }),
+                  o = r.findIndex(function (t) {
+                    return t.id === e.id;
+                  });
+                o > 0 && r[o].t - r[o - 1].t <= 9e3;
+              )
+                o--;
+              var a = r.slice(o),
+                l = a.find(function (t) {
+                  return I(t) === I(e) && t.id !== e.id && t.t < e.t;
+                });
+              if (l && B(l)) {
+                var s = Math.max(l.hc, l.ac),
+                  d = Math.min(l.hc, l.ac);
+                if (3 === s && (2 === d || 1 === d)) {
+                  var u = M(l) === l.h ? l.a : l.h,
+                    p = a.findIndex(function (t) {
+                      return t.id === e.id;
+                    }),
+                    c = function (e) {
+                      for (var t = p - 1; t >= 0; t--) if (a[t].h === e || a[t].a === e) return p - t - 1;
+                      return null;
+                    },
+                    f = u === e.h ? e.a : e.h,
+                    m = c(u),
+                    h = c(f);
+                  null !== m &&
+                    null !== h &&
+                    h - m === 2 &&
+                    y.push({
+                      e: e,
+                      type: 2 === d ? "E32" : "E31",
+                      pick: u === e.h ? e.hn : e.an,
+                      pickHome: u === e.h,
+                      firstTxt: l.hn + " " + l.hc + "-" + l.ac + " " + l.an,
+                    });
+                }
+              }
+            }
+          }
+        }),
+        y).filter(function (e) {
+          return "E31" !== e.type;
+        });
+      return { d: d, u: u, p: p, c: c, f: f, b: b };
+    }
+
+    var e = "tt-scanner-panel",
+      t = "9.0.1",
+      n = document.getElementById(e);
+    if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
+      window.__ttVer = t;
+      var i = !1,
+        r = [];
+      window.addEventListener("message", function (e) {
+        if ("https://ntfy.sh" === e.origin && e.data && e.data.ttRelayReady) {
+          i = !0;
+          var t = document.getElementById("tts-relay");
+          for (t && (t.innerHTML = '· ntfy: <b style="color:#34d399">aktiv</b>'); r.length;) {
+            var n = r.shift();
+            try {
+              e.source.postMessage({ ttpush: 1, title: n[0], text: n[1] }, "https://ntfy.sh");
+            } catch (e) {}
+          }
+        }
+      });
+      var o = {
+          R1: { kamp: 1.46, hcp: 2.3, live: { "0-1": 2.26, "1-1": 1.5, "1-2": 2.9, "2-2": 1.55 } },
+          R2: { kamp: 1.4, live: { "0-1": 2.4, "1-1": 1.45, "1-2": 2.8, "2-2": 1.5 } },
+          E32: { kamp: 1.65, s1: 1.7, hcp: 2.3, live: {} },
+          E31: { kamp: 1.77, live: {} },
+          G02: { kamp: 1.5, live: {} },
+          G21: { kamp: 1.75, live: {} },
+          R2X: { kamp: 9.99, live: {} },
+          SD: { kamp: 1.8, live: {} },
+          S5: { kamp: 1.55, live: {} },
+          SR32: { kamp: 1.95, live: {} },
+          LS: { kamp: 1.7, live: {} },
+          LR1: { kamp: 1.75, live: {} },
+          LS5: { kamp: 1.65, live: {} },
+          LR30: { kamp: 1.85, live: {} },
+        },
+        s = { R1: ["2-2"], R2: [], E32: [], E31: [] };
+      window.__ttAlerted = window.__ttAlerted || {};
+      var d = null,
+        u = document.createElement("div");
+      ((u.id = e),
+        (u.style.cssText =
+          "position:fixed;top:12px;right:12px;z-index:2147483647;width:min(480px,95vw);max-height:85vh;overflow:auto;background:#111827;color:#f3f4f6;font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:12px 14px;"),
+        (u.innerHTML =
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px">TT-scanner</b><span id="tts-time" style="opacity:.7"></span><span><button id="tts-alarm" style="margin-right:6px">Slå alarmer til</button><button id="tts-refresh" style="margin-right:6px">Opdater</button><button id="tts-close">Luk</button></span></div><div style="font-size:11px;opacity:.85;margin-bottom:4px"><span id="tts-tg"></span> <button id="tts-tgbtn">Opsæt Telegram</button> <button id="tts-tgtest">Test</button> <button id="tts-mul"></button> <span id="tts-relay" style="opacity:.7">· alternativ: <button id="tts-relaybtn">ntfy-fane</button></span></div><div id="tts-alert"></div><div id="tts-body">Henter...</div>'),
+        document.body.appendChild(u),
+        (document.getElementById("tts-mul").textContent = MULTXT[mulMode()]),
+        (document.getElementById("tts-mul").onclick = function () {
+          LS_set("ttMulige", MULMODE[(MULMODE.indexOf(mulMode()) + 1) % 3]);
+          this.textContent = MULTXT[mulMode()];
+        }),
+        (document.getElementById("tts-close").onclick = function () {
+          (clearInterval(window.__ttScanTimer), u.remove());
+        }),
+        (document.getElementById("tts-refresh").onclick = function () {
+          V();
+        }),
+        (document.getElementById("tts-relaybtn").onclick = function () {
+          ((window.__ttRelayWin = null),
+            (function () {
+              var e = window.__ttRelayWin;
+              if (e && !e.closed) return e;
+              try {
+                e = window.open("https://ntfy.sh/v1/health", "ttrelay");
+              } catch (t) {
+                e = null;
+              }
+              ((window.__ttRelayWin = e), (i = !1));
+            })());
+        }),
+        (document.getElementById("tts-tgbtn").onclick = function () {
+          var e = null;
+          try {
+            e = JSON.parse(localStorage.getItem("ttTelegram") || "null");
+          } catch (e) {}
+          var t =
+            e &&
+            e.token &&
+            !confirm(
+              "Telegram er allerede sat op. Tryk OK for at beholde token og bare finde chatten igen, eller Annuller for at indsætte en ny token.",
+            )
+              ? null
+              : e && e.token;
+          (t || (t = (prompt("Indsæt bot-token fra @BotFather (gemmes kun i denne browser):") || "").trim()),
+            t &&
+              fetch("https://api.telegram.org/bot" + t + "/getUpdates")
+                .then(function (e) {
+                  return e.json();
+                })
+                .then(function (e) {
+                  if (e.ok) {
+                    var n = (e.result || []).filter(function (e) {
+                      return e.message && e.message.chat;
+                    });
+                    if (!n.length)
+                      return (
+                        localStorage.setItem("ttTelegram", JSON.stringify({ token: t, chat: null })),
+                        void alert(
+                          'Token er gemt. Åbn nu din bot i Telegram, tryk Start (eller skriv "hej"), og klik derefter på "Opsæt Telegram" igen.',
+                        )
+                      );
+                    var i = n[n.length - 1].message.chat.id,
+                      r = { token: t, chat: i };
+                    (localStorage.setItem("ttTelegram", JSON.stringify(r)),
+                      y(),
+                      k(r, "TT-scanner forbundet ✅", "Du får nu besked her om nye spil, live-alarmer og pauser.").then(function (e) {
+                        e.ok || alert("Kunne ikke sende til Telegram: " + (e.description || "ukendt fejl"));
+                      }));
+                  } else alert("Telegram afviste token. Tjek at du har kopieret hele token fra @BotFather.");
+                })
+                .catch(function () {
+                  alert("Kunne ikke kontakte Telegram. Prøv igen.");
+                }));
+        }),
+        (document.getElementById("tts-tgtest").onclick = function () {
+          var e = g();
+          e
+            ? k(e, "Test fra TT-scanner", "Virker! Sådan ser en alarm ud.").then(function (e) {
+                e.ok || alert("Fejl: " + (e.description || "ukendt"));
+              })
+            : alert("Opsæt Telegram først.");
+        }),
+        y(),
+        (document.getElementById("tts-alarm").onclick = function () {
+          try {
+            (d = d || new (window.AudioContext || window.webkitAudioContext)()).resume();
+          } catch (e) {}
+          (O(),
+            "Notification" in window
+              ? Notification.requestPermission().then(function (e) {
+                  document.getElementById("tts-alarm").textContent = "granted" === e ? "Alarmer: til" : "Kun lyd (notifikationer blokeret)";
+                })
+              : (document.getElementById("tts-alarm").textContent = "Kun lyd"));
+        }));
+      var p = { day: {}, live: null, liveAt: 0 },
+        c = {},
+        f = 0,
+        m = {
+          R1: { pre3: 1.7, pre2: 1.5 },
+          R2: { pre2: 1.6, pre1: 1.4 },
+          E32: { pre1: 1.8 },
+          E31: { off: !0 },
+          G02: { pre1: 1.5 },
+          G21: { pre1: 1.75 },
+          R2X: { off: !0, msg: "spil ikke: din R2-spiller er selv opgiver som 2-0 (−6 % ROI uden for stikprøven)" },
+          SD: { pre1: 1.8 },
+          S5: { pre1: 1.55 },
+          SR32: { pre1: 1.95 },
+          LS: { pre2: 1.8, pre1: 1.7 },
+          LR1: { pre1: 1.75 },
+          LS5: { pre1: 1.65 },
+          LR30: { pre1: 1.85 },
+        },
+        h = !1;
+      if (window.__ttPushStarted !== t && !(LS_get("ttHeartbeat", {}).ver === t && Date.now() - LS_get("ttHeartbeat", {}).t < 3e5)) {
+        window.__ttPushStarted = t;
+        var v = null;
+        try {
+          v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
+        } catch (e) {}
+        b(
+          "TT-scanner kører (v9.0.1)",
+          "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
+            (v && v.t && Date.now() - v.t > 3e5
+              ? " Forrige scanner kørte sidst kl. " +
+                new Date(v.t).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }) +
+                "."
+              : ""),
+        );
+      }
+      (V(), (window.__ttScanTimer = setInterval(V, 6e4)));
+    }
+    function g() {
+      try {
+        var e = JSON.parse(localStorage.getItem("ttTelegram") || "null");
+        return e && e.token && e.chat ? e : null;
+      } catch (e) {
+        return null;
+      }
+    }
+    function k(e, t, n, stille) {
+      var i = new URLSearchParams({ chat_id: String(e.chat), text: t + "\n" + n, disable_web_page_preview: "true" });
+      if (stille) i.set("disable_notification", "true");
+      return fetch("https://api.telegram.org/bot" + e.token + "/sendMessage", { method: "POST", body: i }).then(function (e) {
+        return e.json();
+      });
+    }
+    function y() {
+      var e = document.getElementById("tts-tg");
+      e && (e.innerHTML = g() ? '📱 Telegram: <b style="color:#34d399">aktiv</b>' : '📱 Telegram: <b style="color:#fbbf24">ikke sat op</b>');
+    }
+    function b(e, t, stille) {
+      var n = g();
+      if (n)
+        try {
+          (function proev(nr) {
+            k(n, e, t, stille)
+              .then(function (r) {
+                // 429/5xx er midlertidigt. Andre afvisninger, fx forkert token, hjaelper det ikke at gentage.
+                if (r && !r.ok && (r.error_code === 429 || r.error_code >= 500)) throw r;
+              })
+              .catch(function (r) {
+                if (nr < 3) setTimeout(proev, Math.max(5e3 * nr, 1e3 * ((r && r.parameters && r.parameters.retry_after) || 0)), nr + 1);
+              });
+          })(1);
+        } catch (e) {}
+      else {
+        var o = window.__ttRelayWin;
+        if (!o || o.closed || !i) return (r.push([e, t]), void (r.length > 20 && r.shift()));
+        try {
+          o.postMessage({ ttpush: 1, title: e, text: t }, "https://ntfy.sh");
+        } catch (e) {}
+      }
+    }
+    function w(e, t) {
+      return Object.prototype.hasOwnProperty.call(e, t);
+    }
+    function x(e) {
+      var t,
+        n = e.giver;
+      return (
+        "R1" === e.type
+          ? (t = n
+              ? "<b>Situation:</b> 1-1-spiller (kæmper for at gå videre) mod en 0-2-spiller, der ofte giver op, når han er ude. <b>ROI +45 %</b> (93 spil, testet uden for stikprøven; almindelig R1: +22 %)"
+              : "<b>Situation:</b> 1-1-spiller (kæmper for at gå videre) mod 0-2-spiller (allerede ude). <b>ROI +20 %</b> over 3 år (ca. 2.900 spil, positiv alle 3 år). −1,5 sæt: +18–26 % pr. år ved 2,62")
+          : "R2" === e.type
+            ? (t = n
+                ? "<b>Situation:</b> begge allerede videre (2-0), og hjemmespilleren er opgiver. Almindelig R2: <b>ROI +23 %</b> (535 spil, 2025–26). Opgiver-tillægget: for lidt data endnu (36 spil)"
+                : "<b>Situation:</b> begge allerede videre (2-0), spil udespilleren. <b>ROI +23 %</b> (535 spil, 2025–26; pr. år: +4 % / +6 % / +39 %)")
+            : "G02" === e.type
+              ? (t = "<b>Situation:</b> opgiver står 0-2 (ude) mod en 2-0-spiller. ROI: for lidt data endnu (41 spil, 76 % vundet)")
+              : "G21" === e.type
+                ? (t =
+                    "<b>Situation:</b> opgiver står 2-0 (videre) mod en 1-1-spiller, der kæmper for at gå videre. ROI: for lidt data endnu (80 spil, 61 % vundet)")
+                : "E32" === e.type
+                  ? (t =
+                      "<b>Situation:</b> omkamp i samme pulje; taberen fra første møde (3-2) har haft 2 kampe kortere pause. Vundet 58–61 % hvert år (ca. 1.600 kampe). <b>ROI ca. +29 %</b> (128 spil med odds)")
+                  : "SD" === e.type
+                    ? (t =
+                        "<b>Situation:</b> 1-1-spiller (kæmper for finalen) mod 2-0-spiller. ROI: usikker endnu (+17 % i kampe med odds, men kun ca. +1 % ud fra hele årets vinderprocent)")
+                    : "S5" === e.type
+                      ? (t =
+                          "<b>Situation:</b> sidste puljekamp; 2-1-spiller (kæmper for at gå videre) mod 0-3-spiller (ude). <b>ROI +15 %</b> (203 spil, holdt i begge halvår)")
+                      : "LS" === e.type
+                        ? (t =
+                            "<b>Situation:</b> samme stilling i sidste puljekamp (begge i finalen eller begge i bronzekampen) – udespilleren har vundet langt oftere siden dec. 2025. <b>ROI +34,5 %</b> (698 spil med odds, positiv i alle kvartaler). Nyt mønster – kan vende")
+                        : "LR1" === e.type
+                          ? (t =
+                              "<b>Situation:</b> 1-1-spiller (kæmper for finalen) mod 0-2-spiller. Vundet 60 % over 3 år (5.307 kampe, forv. 52 %). ROI: for lidt odds-data endnu (57 spil: +21 %)")
+                          : "LS5" === e.type
+                            ? (t =
+                                "<b>Situation:</b> 5-mandspulje, sidste kamp: 2-1-spiller mod 0-3-spiller (ude). Vundet 67 % (474 kampe, forv. 55 %). ROI: ikke målt endnu")
+                            : "LR30" === e.type
+                              ? (t =
+                                  "<b>Situation:</b> finale/bronze mod samme modstander, som han slog 3-0 i puljen. Vundet 62 % (4.780 kampe, forv. 52 %), svagere i 2026 (ca. 58 %). ROI: ikke målt endnu")
+                              : "SR32" === e.type &&
+                                (t =
+                                  "<b>Situation:</b> finale/bronze mod samme modstander, som vandt 3-2 i puljen. Taberen vinder omkampen 55,5 % (3.305 kampe). <b>ROI +8 % ved odds 1,95, +11 % ved 2,00</b> (ingen odds på Sofascore)"),
+        t ? '<br><span style="opacity:.75;font-size:11px">' + t + "</span>" : ""
+      );
+    }
+    function S(e) {
+      return (e && (e.shortName || e.name)) || "?";
+    }
+    function R(e) {
+      return new Date(1e3 * e).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" });
+    }
+    function T(e) {
+      if (!e) return null;
+      var t = e.split("/"),
+        n = +t[0],
+        i = +t[1];
+      return i ? +(1 + n / i).toFixed(2) : null;
+    }
+    function E(e) {
+      var t = document.createElement("span");
+      return ((t.textContent = String(e)), t.innerHTML);
+    }
+    function I(e) {
+      return Math.min(e.h, e.a) + "_" + Math.max(e.h, e.a);
+    }
+    function L(e) {
+      return fetch(e, { signal: AbortSignal.timeout(2e4) }).then(function (e) {
+        if (403 === e.status) throw new Error("403");
+        return e.ok ? e.json() : null;
+      });
+    }
+    function O() {
+      try {
+        ((d = d || new (window.AudioContext || window.webkitAudioContext)()),
+          [0, 0.25].forEach(function (e) {
+            var t = d.createOscillator(),
+              n = d.createGain();
+            ((t.frequency.value = 880),
+              (n.gain.value = 0.15),
+              t.connect(n),
+              n.connect(d.destination),
+              t.start(d.currentTime + e),
+              t.stop(d.currentTime + e + 0.15));
+          }));
+      } catch (e) {}
+    }
+    function j(e, t, n, stille) {
+      if (!sendt(e)) {
+        (husk(e), b(t, n, stille), stille || O());
+        try {
+          !stille && "Notification" in window && "granted" === Notification.permission && new Notification(t, { body: n, tag: e });
+        } catch (e) {}
+        var i = document.getElementById("tts-alert");
+        i.innerHTML =
+          '<div style="background:#b45309;color:#fff;border-radius:6px;padding:6px 8px;margin:4px 0"><b>' +
+          E(t) +
+          "</b><br>" +
+          E(n) +
+          "</div>" +
+          i.innerHTML;
+      }
+    }
+    function _(e, t) {
+      var n = p.day[e] || (p.day[e] = { at: 0, j: null, p: null });
+      return n.at && Date.now() - n.at < t
+        ? Promise.resolve(n.j)
+        : (n.p ||
+            (n.p = L(e).then(
+              function (e) {
+                return ((n.at = Date.now()), (n.j = e), (n.p = null), e);
+              },
+              function (e) {
+                if (((n.p = null), String(e).indexOf("403") >= 0)) throw e;
+                return n.j;
+              },
+            )),
+          n.p);
+    }
+    function D(e) {
+      var t = [-1, 0, 1].map(function (t) {
+        return (
+          "/api/v1/unique-tournament/" +
+          e +
+          "/scheduled-events/" +
+          ((n = t), new Date(Date.now() + 864e5 * n).toLocaleDateString("sv-SE", { timeZone: "Europe/Copenhagen" }))
+        );
+        var n;
+      });
+      return ((p.live && Date.now() - p.liveAt < 55e3) ||
+        ((p.liveAt = Date.now()),
+        (p.live = L("/api/v1/sport/table-tennis/events/live").catch(function (e) {
+          throw ((p.live = null), e);
+        }))),
+      p.live).then(function (n) {
+        var i = {};
+        ((n && n.events) || []).forEach(function (e) {
+          i[e.id] = 1;
+        });
+        var r = p.day[t[1]],
+          o = !1;
+        return (
+          r &&
+            r.j &&
+            (r.j.events || []).forEach(function (t) {
+              t.status &&
+                "inprogress" === t.status.type &&
+                !i[t.id] &&
+                t.tournament &&
+                t.tournament.uniqueTournament &&
+                t.tournament.uniqueTournament.id === e &&
+                (o = !0);
+            }),
+          o && Date.now() - r.at > 6e4 && delete p.day[t[1]],
+          Promise.all([_(t[0], 36e5), _(t[1], 3e5), _(t[2], 36e5)]).then(function (t) {
+            t.push(n);
+            var i = {};
+            return (
+              t.forEach(function (t) {
+                ((t && t.events) || []).forEach(function (t) {
+                  if (t.tournament && t.tournament.uniqueTournament && t.tournament.uniqueTournament.id === e && t.homeTeam && t.awayTeam) {
+                    var n = t.status && t.status.type;
+                    "canceled" !== n &&
+                      "postponed" !== n &&
+                      (i[t.id] = {
+                        id: t.id,
+                        t: t.startTimestamp,
+                        st: n,
+                        h: t.homeTeam.id,
+                        a: t.awayTeam.id,
+                        hn: S(t.homeTeam),
+                        an: S(t.awayTeam),
+                        w: t.winnerCode,
+                        hc: t.homeScore ? t.homeScore.current : null,
+                        ac: t.awayScore ? t.awayScore.current : null,
+                        s: P(t),
+                        slug: t.slug,
+                        cid: t.customId,
+                      });
+                  }
+                });
+              }),
+              Object.keys(i)
+                .map(function (e) {
+                  return i[e];
+                })
+                .sort(function (e, t) {
+                  return e.t - t.t || e.id - t.id;
+                })
+            );
+          })
+        );
+      });
+    }
+    function tilKampe(liste, u) {
+      var i = {};
+      liste.forEach(function (t) {
+        var n = t.status && t.status.type,
+          q = t.tournament && t.tournament.uniqueTournament;
+        if (!t.homeTeam || !t.awayTeam || n === "canceled" || n === "postponed" || (q && q.id !== u)) return;
+        i[t.id] = {
+          id: t.id,
+          t: t.startTimestamp,
+          st: n,
+          h: t.homeTeam.id,
+          a: t.awayTeam.id,
+          hn: S(t.homeTeam),
+          an: S(t.awayTeam),
+          w: t.winnerCode,
+          hc: t.homeScore ? t.homeScore.current : null,
+          ac: t.awayScore ? t.awayScore.current : null,
+        };
+      });
+      return Object.keys(i)
+        .map(function (k) {
+          return i[k];
+        })
+        .sort(function (x, y) {
+          return x.t - y.t || x.id - y.id;
+        });
+    }
+    function H(e, t) {
+      var n = c[e];
+      return n && Date.now() - n.at < (t ? 55e3 : 3e5)
+        ? Promise.resolve(n.o)
+        : (function (e) {
+            return L("/api/v1/event/" + e + "/odds/1/all")
+              .catch(function () {
+                return null;
+              })
+              .then(function (e) {
+                var t = { pre: null, live: null };
+                return (
+                  ((e && e.markets) || []).forEach(function (e) {
+                    if ("Full time" === e.marketName) {
+                      var n = (e.choices || []).find(function (e) {
+                          return "1" === e.name;
+                        }),
+                        i = (e.choices || []).find(function (e) {
+                          return "2" === e.name;
+                        }),
+                        r = [T(n && n.fractionalValue), T(i && i.fractionalValue)];
+                      e.isLive ? (t.live = r) : (t.pre = r);
+                    }
+                  }),
+                  t
+                );
+              });
+          })(e).then(function (t) {
+            return ((c[e] = { at: Date.now(), o: t }), t);
+          });
+    }
+    function P(e) {
+      for (var t = e.homeScore || {}, n = e.awayScore || {}, i = (t.current || 0) + (n.current || 0), r = [], o = 1; o <= i && o <= 5; o++) {
+        var a = t["period" + o],
+          l = n["period" + o];
+        if (null == a || null == l) break;
+        r.push([a, l]);
+      }
+      return r;
+    }
+    function C(e, t) {
+      t = t || "S5";
+      var n = NOW() / 1e3,
+        i = [];
+      return (
+        e.forEach(function (r) {
+          if (!(("notstarted" !== r.st && "inprogress" !== r.st) || r.t > n + 10800)) {
+            var o = e.filter(function (e) {
+                return Math.abs(e.t - r.t) < 21600;
+              }),
+              a = {};
+            ((a[r.h] = 1),
+              (a[r.a] = 1),
+              o.forEach(function (e) {
+                (e.h !== r.h && e.a !== r.h && e.h !== r.a && e.a !== r.a) || ((a[e.h] = 1), (a[e.a] = 1));
+              }));
+            var l = Object.keys(a).map(Number);
+            if (5 === l.length) {
+              var s = o
+                  .filter(function (e) {
+                    return l.indexOf(e.h) >= 0 && l.indexOf(e.a) >= 0;
+                  })
+                  .sort(function (e, t) {
+                    return e.t - t.t || e.id - t.id;
+                  }),
+                d = {};
+              if (
+                (s.forEach(function (e) {
+                  d[I(e)] = 1;
+                }),
+                10 === Object.keys(d).length)
+              ) {
+                var u = s.filter(function (e) {
+                    return e.t < r.t || (e.t === r.t && e.id < r.id);
+                  }),
+                  p = function (e) {
+                    return u.filter(function (t) {
+                      return t.h === e || t.a === e;
+                    });
+                  },
+                  c = p(r.h),
+                  f = p(r.a);
+                if (3 === c.length && 3 === f.length && c.concat(f).every(B)) {
+                  var m = c.filter(function (e) {
+                      return M(e) === r.h;
+                    }).length,
+                    h = f.filter(function (e) {
+                      return M(e) === r.a;
+                    }).length;
+                  2 === m && 0 === h
+                    ? i.push({ e: r, type: t, why: "5-mandspulje 2-1 mod 0-3", pick: r.hn, pickHome: !0 })
+                    : 2 === h && 0 === m && i.push({ e: r, type: t, why: "5-mandspulje 2-1 mod 0-3", pick: r.an, pickHome: !1 });
+                }
+              }
+            }
+          }
+        }),
+        i
+      );
+    }
+    function B(e) {
+      return "finished" === e.st && (1 === e.w || 2 === e.w);
+    }
+    function M(e) {
+      return 1 === e.w ? e.h : e.a;
+    }
+    function F(e) {
+      for (var t = {}, n = NOW() / 1e3, i = 0; i < e.length; i++)
+        for (var r = e[i], o = i + 1; o < e.length && e[o].t - r.t <= 2400; o++) {
+          var a = e[o];
+          if (a.h !== r.h && a.h !== r.a && a.a !== r.h && a.a !== r.a) {
+            var l = [r.h, r.a, a.h, a.a],
+              s = l.slice().sort().join(",") + "|" + Math.floor(r.t / 21600);
+            if (!t[s]) {
+              for (var d = !1, u = i - 1; u >= 0 && r.t - e[u].t <= 2700; u--)
+                if (l.indexOf(e[u].h) >= 0 && l.indexOf(e[u].a) >= 0) {
+                  d = !0;
+                  break;
+                }
+              if (!d) {
+                for (var p = {}, c = [], f = i; f < e.length && e[f].t - r.t <= 14400; f++) {
+                  var m = e[f];
+                  if (!(l.indexOf(m.h) < 0 || l.indexOf(m.a) < 0 || p[I(m)]) && ((p[I(m)] = 1), c.push(m), 6 === c.length)) break;
+                }
+                if (6 === c.length) {
+                  for (var h = !1, v = 0; v < e.length; v++) {
+                    var g = e[v];
+                    if (!(g.t < c[0].t || g.t > c[5].t) && l.indexOf(g.h) >= 0 != l.indexOf(g.a) >= 0) {
+                      h = !0;
+                      break;
+                    }
+                  }
+                  if (!h) {
+                    var k = {};
+                    (c.slice(0, 4).forEach(function (e) {
+                      ((k[e.h] = (k[e.h] || 0) + 1), (k[e.a] = (k[e.a] || 0) + 1));
+                    }),
+                      l.every(function (e) {
+                        return 2 === k[e];
+                      }) &&
+                        (c[5].t < n - 10800 || (t[s] = { P: l, rr: c })));
+                  }
+                }
+              }
+            }
+          }
+        }
+      return Object.keys(t).map(function (e) {
+        return t[e];
+      });
+    }
+    function N(e, t) {
+      var n = e.e,
+        i = e.o,
+        r = o[e.type],
+        a = "",
+        l = i && i.pre ? (e.pickHome ? i.pre[0] : i.pre[1]) : null;
+      if ((l && (a += " | før kamp: <b>" + l + "</b> (min. " + r.kamp + ")"), "inprogress" !== n.st))
+        return (
+          a +
+          " | Indsats før kamp: " +
+          (function (e, t) {
+            var n = m[e];
+            if (n.off) return '<b style="color:#9ca3af">' + (n.msg || "spil ikke (ingen fordel med rigtige odds)") + "</b>";
+            if ("R2" === e || "LS" === e)
+              return null == t
+                ? "tjek odds: ≥" + n.pre2 + " = <b>2 units</b>, " + n.pre1 + "–" + (n.pre2 - 0.01).toFixed(2) + " = <b>1 unit</b> (maks 2 units)"
+                : t >= n.pre2
+                  ? '<b style="color:#34d399">2 units</b>'
+                  : t >= n.pre1
+                    ? '<b style="color:#34d399">1 unit</b>'
+                    : '<b style="color:#f87171">spil ikke (for lav odds)</b>';
+            if ("R1" === e) {
+              var i = "3 units moneyline + 1 unit −1,5 sæt (min. " + o.R1.hcp.toFixed(2) + ")";
+              return null == t
+                ? "tjek odds: moneyline ≥" + n.pre2.toFixed(2) + " → <b>" + i + "</b>"
+                : t >= n.pre2
+                  ? '<b style="color:#34d399">' + i + "</b>"
+                  : '<b style="color:#f87171">spil ikke (moneyline under ' + n.pre2.toFixed(2) + ")</b>";
+            }
+            return null == t
+              ? "tjek odds: ≥" + n.pre1 + " = <b>1 unit</b>"
+              : t >= n.pre1
+                ? '<b style="color:#34d399">1 unit</b>'
+                : '<b style="color:#f87171">spil ikke (for lav odds)</b>';
+          })(e.type, l)
+        );
+      var d = ((e.pickHome ? n.hc : n.ac) || 0) + "-" + ((e.pickHome ? n.ac : n.hc) || 0),
+        u = i && i.live ? (e.pickHome ? i.live[0] : i.live[1]) : null,
+        p = (function (e, t) {
+          if ("R1" === e.type && "2-2" === t && e.e.s && e.e.s.length >= 3) {
+            for (var n = 0, i = 0; i < 3; i++) {
+              var r = e.e.s[i];
+              r[0] > r[1] == !!e.pickHome && n++;
+            }
+            if (2 === n) return { min: 1.5, note: "førte 2-1" };
+            if (1 === n) return { min: 1.75, note: "udlignede fra 1-2" };
+          }
+          return { min: (o[e.type].live || {})[t] || null, note: "" };
+        })(e, d),
+        c = p.min,
+        f = (function (e, t, n, i) {
+          var r,
+            a = i || o[e].live[t];
+          if (!a) return { u: 0, txt: "" };
+          if (
+            !(r =
+              "R1" !== e || ("1-1" !== t && "2-2" !== t)
+                ? "R2" !== e || ("1-1" !== t && "2-2" !== t)
+                  ? ("R1" !== e && "R2" !== e) || ("0-1" !== t && "1-2" !== t)
+                    ? []
+                    : [[a + 0.2, 1]]
+                  : [[a, 1]]
+                : [
+                    [a + 0.25, 2],
+                    [a, 1],
+                  ]).length
+          )
+            return { u: 0, txt: "" };
+          if (null == n)
+            return {
+              u: null,
+              txt:
+                "tjek live-odds: " +
+                r
+                  .map(function (e) {
+                    return "≥" + e[0].toFixed(2) + " = " + e[1] + " unit" + (e[1] > 1 ? "s" : "");
+                  })
+                  .join(", "),
+            };
+          for (var l = 0; l < r.length; l++) if (n >= r[l][0]) return { u: r[l][1], txt: r[l][1] + " unit" + (r[l][1] > 1 ? "s" : "") };
+          return { u: 0, txt: "spil ikke (for lav odds)" };
+        })(e.type, d, u, c);
+      return (
+        (a += ' | <span style="color:#fbbf24">LIVE ' + E(e.pick) + " " + d + " i sæt" + (p.note ? " (" + p.note + ")" : "") + "</span>"),
+        u && (a += " live-odds <b>" + u + "</b>"),
+        c && (a += " (værdi ved ≥" + c.toFixed(2) + ")"),
+        f.txt && (a += ' → <b style="color:' + (f.u ? "#34d399" : 0 === f.u ? "#f87171" : "#fbbf24") + '">' + f.txt + "</b>"),
+        (s[e.type] || []).indexOf(d) >= 0 &&
+          c &&
+          0 !== f.u &&
+          j(
+            n.id + "|" + d,
+            t + ": " + e.pick + " " + d + " i sæt" + (p.note ? " (" + p.note + ")" : ""),
+            n.hn +
+              " – " +
+              n.an +
+              " | 1 unit ved live-odds ≥" +
+              c.toFixed(2) +
+              ", 2 units ved ≥" +
+              (c + 0.25).toFixed(2) +
+              (u ? " | live-odds nu " + u : " | tjek live-odds"),
+          ),
+        a
+      );
+    }
+    function indsats(t) {
+      var n = m[t];
+      return "R1" === t
+        ? "3 units moneyline (min. " + n.pre2.toFixed(2) + ") + 1 unit −1,5 sæt (min. " + o.R1.hcp.toFixed(2) + ")"
+        : "R2" === t || "LS" === t
+          ? "2 units ved odds ≥" + n.pre2.toFixed(2) + ", 1 unit ved " + n.pre1.toFixed(2) + "–" + (n.pre2 - 0.01).toFixed(2)
+          : "1 unit ved odds ≥" + n.pre1.toFixed(2);
+    }
+    function mindste(t) {
+      return m[t].pre1 || m[t].pre2;
+    }
+    function V() {
+      if (!h) {
+        if (!i && window.__ttRelayWin && !window.__ttRelayWin.closed)
+          try {
+            window.__ttRelayWin.postMessage({ ttping: 1 }, "https://ntfy.sh");
+          } catch (e) {}
+        Date.now() < f
+          ? (document.getElementById("tts-time").textContent =
+              "Sofascore-pause – prøver selv igen kl. " +
+              new Date(f).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }))
+          : ((h = !0),
+            (document.getElementById("tts-time").textContent = "opdaterer..."),
+            Promise.all([D(15005), D(19041), D(15004), D(19039)])
+              .then(function (e) {
+                LIG = e;
+                var q = classify(e),
+                  d = q.d,
+                  u = q.u,
+                  p = q.p,
+                  c = q.c,
+                  f = q.f,
+                  b = q.b,
+                  S = d.concat(b, p, c, f).map(function (e) {
+                    return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
+                      e.o = t;
+                    });
+                  });
+                return Promise.all(S).then(function () {
+                  var e = '<div style="margin:6px 0 4px;font-weight:600;color:#93c5fd">TT Cup – sidste puljerunde</div>';
+                  (d.length || (e += '<div style="opacity:.75">Ingen R1/R2-kampe lige nu.</div>'),
+                    d
+                      .sort(function (e, t) {
+                        return e.e.t - t.e.t;
+                      })
+                      .forEach(function (t) {
+                        "R2X" !== t.type
+                          ? (e +=
+                              '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                              R(t.e.t) +
+                              "</b> " +
+                              E(t.e.hn) +
+                              " – " +
+                              E(t.e.an) +
+                              '<br><span style="color:#34d399">' +
+                              t.type +
+                              " (" +
+                              t.why +
+                              "): SPIL " +
+                              E(t.pick) +
+                              "</span>" +
+                              (t.giver ? ' <b style="color:#fbbf24">★ modstander ' + E(t.giver) + " er opgiver – ekstra stærk</b>" : "") +
+                              N(t, "TT Cup " + t.type) +
+                              ("R1" === t.type ? "" : " | R2: maks 2 units i alt") +
+                              x(t) +
+                              "</div>")
+                          : (e +=
+                              '<div style="padding:6px 0;border-top:1px solid #374151;opacity:.6"><b>' +
+                              R(t.e.t) +
+                              "</b> " +
+                              E(t.e.hn) +
+                              " – " +
+                              E(t.e.an) +
+                              "<br>R2 (begge 2-0), men " +
+                              E(t.e.an) +
+                              " er selv opgiver som 2-0: <b>SPIL IKKE</b> (24 spil: 50 % vundet, −6 % ROI – lille datasæt, men han har tidligere slappet af som 2-0)</div>");
+                      }),
+                    p.length &&
+                      ((e += '<div style="margin:8px 0 2px;font-weight:600;color:#fbbf24">TT Cup – opgivere (nye spil, 1 unit)</div>'),
+                      p
+                        .sort(function (e, t) {
+                          return e.e.t - t.e.t;
+                        })
+                        .forEach(function (t) {
+                          e +=
+                            '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                            R(t.e.t) +
+                            "</b> " +
+                            E(t.e.hn) +
+                            " – " +
+                            E(t.e.an) +
+                            '<br><span style="color:#34d399">' +
+                            E(t.why) +
+                            ": SPIL " +
+                            E(t.pick) +
+                            "</span>" +
+                            N(t, "TT Cup opgiver") +
+                            x(t) +
+                            "</div>";
+                        })),
+                    u.length &&
+                      (e +=
+                        '<div style="margin-top:6px;opacity:.75">Afventer runde 2: ' +
+                        u
+                          .sort(function (e, t) {
+                            return e.e.t - t.e.t;
+                          })
+                          .map(function (e) {
+                            return R(e.e.t) + " " + E(e.e.hn) + "–" + E(e.e.an) + " (kamp 4 kl. " + R(e.m4.t) + ")";
+                          })
+                          .join("; ") +
+                        "</div>"),
+                    (e += '<div style="margin:10px 0 4px;font-weight:600;color:#93c5fd">TT Elite – omkampe</div>'),
+                    b.length || (e += '<div style="opacity:.75">Ingen situationer de næste 3 timer.</div>'),
+                    b
+                      .sort(function (e, t) {
+                        return e.e.t - t.e.t;
+                      })
+                      .forEach(function (t) {
+                        "E31" !== t.type
+                          ? (e +=
+                              '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                              R(t.e.t) +
+                              "</b> " +
+                              E(t.e.hn) +
+                              " – " +
+                              E(t.e.an) +
+                              '<br><span style="color:#34d399">E32: omkamp efter 3-2 (' +
+                              E(t.firstTxt) +
+                              "), taberen har haft 2 kampe kortere pause: SPIL " +
+                              E(t.pick) +
+                              "</span> | min. odds " +
+                              o[t.type].kamp +
+                              (t.o && t.o.pre ? "" : " (tjek odds hos din bookmaker)") +
+                              N(t, "TT Elite") +
+                              " | alternativt 1. sæt ved ≥" +
+                              o.E32.s1.toFixed(2) +
+                              " | kun før kamp, ingen live-spil" +
+                              x(t) +
+                              "</div>")
+                          : (e +=
+                              '<div style="padding:6px 0;border-top:1px solid #374151;opacity:.55"><b>' +
+                              R(t.e.t) +
+                              "</b> " +
+                              E(t.e.hn) +
+                              " – " +
+                              E(t.e.an) +
+                              "<br>E31 (omkamp efter 3-1, " +
+                              E(t.firstTxt) +
+                              "): " +
+                              E(t.pick) +
+                              " – kun til info, spil ikke (−2,5 % ROI med rigtige odds)</div>");
+                      }),
+                    (e +=
+                      '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: ① 1-1 mod 2-0 → 1-1-spilleren (min. 1,80) · ② 5-mandspulje 2-1 mod 0-3 → 2-1-spilleren (min. 1,55) · ③ omkamp efter 3-2 → taberen fra første møde (min. 1,95)</div>'),
+                    c.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
+                  var n = { SD: "①", S5: "②", SR32: "③" };
+                  (c
+                    .sort(function (e, t) {
+                      return e.e.t - t.e.t;
+                    })
+                    .forEach(function (t) {
+                      e +=
+                        '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                        R(t.e.t) +
+                        "</b> " +
+                        E(t.e.hn) +
+                        " – " +
+                        E(t.e.an) +
+                        '<br><span style="color:#34d399">' +
+                        n[t.type] +
+                        " " +
+                        E(t.why) +
+                        ": SPIL " +
+                        E(t.pick) +
+                        "</span>" +
+                        ("SR32" !== t.type || (t.o && t.o.pre) ? "" : " | (tjek odds hos din bookmaker)") +
+                        N(t, "Setka") +
+                        x(t) +
+                        "</div>";
+                    }),
+                    (e +=
+                      '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Czech Liga Pro – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: Ⓐ samme stilling i sidste runde → udespilleren (2U ≥1,80 / 1U ≥1,70) · Ⓑ 1-1 mod 0-2 → 1-1 (1U ≥1,75) · Ⓒ 5-mandspulje 2-1 mod 0-3 → 2-1 (1U ≥1,65) · Ⓓ omkamp efter 3-0 → vinderen igen (1U ≥1,85)</div>'),
+                    f.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
+                  var i = { LS: "Ⓐ", LR1: "Ⓑ", LS5: "Ⓒ", LR30: "Ⓓ" };
+                  (f
+                    .sort(function (e, t) {
+                      return e.e.t - t.e.t;
+                    })
+                    .forEach(function (t) {
+                      e +=
+                        '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                        R(t.e.t) +
+                        "</b> " +
+                        E(t.e.hn) +
+                        " – " +
+                        E(t.e.an) +
+                        '<br><span style="color:#34d399">' +
+                        i[t.type] +
+                        " " +
+                        E(t.why) +
+                        ": SPIL " +
+                        E(t.pick) +
+                        "</span>" +
+                        N(t, "Liga Pro") +
+                        x(t) +
+                        "</div>";
+                    }),
+                    (e +=
+                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 3 units moneyline + 1 unit −1,5 sæt. R2: maks 2 units. Øvrige: 1 unit (Liga Pro Ⓐ maks 2). Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp (1 unit; Liga Pro Ⓐ maks 2). Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
+                    (document.getElementById("tts-body").innerHTML = e));
+                  var r = {
+                    R1: "R1",
+                    R2: "R2",
+                    E32: "TT Elite E32",
+                    G02: "Opgiverspil",
+                    G21: "Opgiverspil",
+                    SD: "Setka ①",
+                    S5: "Setka ②",
+                    SR32: "Setka ③",
+                    LS: "Liga Pro Ⓐ",
+                    LR1: "Liga Pro Ⓑ",
+                    LS5: "Liga Pro Ⓒ",
+                    LR30: "Liga Pro Ⓓ",
+                  };
+                  (d.concat(b, p, c, f).forEach(function (e) {
+                    if (r[e.type] && "notstarted" === e.e.st) {
+                      if (!sendt("ny|" + e.e.id + "|" + e.type)) logSpil(e);
+                      var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
+                      j(
+                        "ny|" + e.e.id + "|" + e.type,
+                        "Nyt spil: " + r[e.type] + (e.giver ? " ★" : "") + " – " + e.pick + " kl. " + R(e.e.t),
+                        e.e.hn +
+                          " – " +
+                          e.e.an +
+                          " | " +
+                          (function (e) {
+                            var t = e.pickHome ? e.e.an : e.e.hn;
+                            return "R1" === e.type
+                              ? "1-1 mod 0-2: " + e.pick + " kæmper for at gå videre, " + t + " er ude" + (e.giver ? " (og er opgiver)" : "")
+                              : "R2" === e.type
+                                ? "begge 2-0 (begge videre) – spil udespilleren" + (e.giver ? " (hjemmespilleren er opgiver)" : "")
+                                : "E32" === e.type
+                                  ? "omkamp efter 3-2 (" + e.firstTxt + "), " + e.pick + " tabte og har haft kortere pause"
+                                  : e.why || "";
+                          })(e) +
+                          " | " +
+                          indsats(e.type) +
+                          (i ? " | odds nu " + i : "") +
+                          link(e.e),
+                      );
+                    }
+                  }),
+                    (document.getElementById("tts-time").textContent =
+                      "kl. " +
+                      new Date().toLocaleTimeString("da-DK", {
+                        timeZone: "Europe/Copenhagen",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                      })));
+                  PAUSE = 0;
+                  hjerteslag(t);
+                  return sendMulige(LIG).then(kontrol);
+                });
+              })
+              .catch(function (e) {
+                if (String(e).indexOf("403") >= 0) {
+                  ((PAUSE = PAUSE + 1),
+                    (f = Date.now() + (PAUSE === 1 ? 12e4 : PAUSE === 2 ? 3e5 : 6e5)),
+                    3 === PAUSE &&
+                      b(
+                        "TT-scanner: Sofascore-pause",
+                        "Sofascore har midlertidigt spærret opslag. Scanneren prøver selv igen kl. " +
+                          new Date(f).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }) +
+                          ".",
+                      ),
+                    (document.getElementById("tts-time").textContent =
+                      "Sofascore-pause – prøver selv igen kl. " +
+                      new Date(f).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }) +
+                      " (ingen F5)"));
+                  var t = document.getElementById("tts-body");
+                  "Henter..." === t.textContent &&
+                    (t.innerHTML =
+                      "Sofascore har midlertidigt spærret opslag. Scanneren holder en kort pause og prøver selv igen – du skal ikke genindlæse siden.");
+                } else
+                  ((document.getElementById("tts-time").textContent = ""),
+                    (document.getElementById("tts-body").innerHTML = "Fejl: " + E(e) + " – prøver igen om 30 sek."));
+              })
+              .then(function () {
+                h = !1;
+              }));
+      }
+    }
+  }
+  // Kun een Sofascore-fane scanner ad gangen. Lukkes den, overtager en anden aaben fane selv.
+  // En fane, der holder en Web Lock, bliver heller ikke frosset af Chromes energisparer.
+  if (navigator.locks)
+    navigator.locks.request("tt-scanner", function () {
+      start();
+      return new Promise(function () {});
+    });
+  else start();
+})();
