@@ -131,7 +131,7 @@
               if (6 === c.length) {
                 var tidlig = function (g) {
                   return c.slice(0, 4).some(function (x) {
-                    return I(x) === I(g);
+                    return I(x) === I(g) && g.t - x.t > 600; // samme kamp kan staa to gange paa Sofascore
                   });
                 };
                 for (var h = !1, v = 0; v < e.length; v++) {
@@ -331,6 +331,10 @@
             b = vundet(A2, e.a);
           var foerE = ev.filter(function (g) {
               return g.t >= t0 && g.i < e.i && P.indexOf(g.h) >= 0 && P.indexOf(g.a) >= 0;
+            }).filter(function (g, i, L) {
+              return !L.slice(0, i).some(function (x) {
+                return I(x) === I(g) && g.t - x.t <= 600;
+              });
             }).length;
           if (L4.n === 6 && L4.rent && foerE <= 5 && !begge([e.h, e.a], oh, t0)) {
             if (liga === 0) {
@@ -670,7 +674,7 @@ function dagtest(ev, k, dag0, n) {
     var T0 = dag0 + i * 86400, lig = [[], [], [], []];
     lig[k] = ev.filter(function (e) { return e.t > T0 - 50000 && e.t < T0 + 136400; });
     if (lig[k].length < 20) continue;
-    var r = afspil(lig, T0 - 3600, T0 + 90000, 300, 1080, true);
+    var r = afspil(lig, T0 - 3600, T0 + 90000, 300, 840, true);
     tot.dage++; tot.facit += r.facit; tot.ok += r.facit - r.miss.length; tot.miss = tot.miss.concat(r.miss); tot.falsk = tot.falsk.concat(r.falsk); tot.pick += r.forkertPick;
     for (var t in r.tp) tot.tp[t] = (tot.tp[t] || 0) + r.tp[t];
   }
