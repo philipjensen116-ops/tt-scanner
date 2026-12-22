@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.1.0
+// @version      9.1.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @run-at       document-idle
@@ -380,15 +380,13 @@
                 return (
                   "• " +
                   (z.begge ? "Uanset hvem der vinder" : "Hvis " + (z.b.w === 1 ? x.g.hn : x.g.an) + " vinder") +
-                  ": spil " +
+                  ": spil på " +
                   s.pick +
+                  " mod " +
+                  (s.pickHome ? s.e.an : s.e.hn) +
                   " kl. " +
                   R(s.e.t) +
                   " (" +
-                  s.e.hn +
-                  " – " +
-                  s.e.an +
-                  ", " +
                   NAVN[s.type] +
                   ") | " +
                   indsats(s.type, s) +
@@ -398,14 +396,15 @@
               .join("\n");
             j(
               "mul|" + x.g.id,
-              "Muligt spil kl. " + tider.join(" / "),
-              "Afgøres af " +
+              "Muligt spil kl. " + tider.join(" / ") + " – spil ikke endnu",
+              "Først skal " +
                 x.g.hn +
                 " – " +
                 x.g.an +
                 (x.g.st === "inprogress" ? " (i gang)" : " kl. " + R(x.g.t)) +
-                "\n" +
+                " være færdig.\n" +
                 txt +
+                '\nBliver det et spil, får du en "Nyt spil"-besked.' +
                 link(linjer[0].b.s.e),
               mulMode() === "stille",
             );
@@ -806,7 +805,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.1.0",
+      t = "9.1.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -965,7 +964,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.1.0)",
+          "TT-scanner kører (v9.1.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
