@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.0.2
+// @version      9.1.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @run-at       document-idle
@@ -319,6 +319,23 @@
         min = mindste(s.type);
       return od != null && min != null && od < min;
     }
+    // Modstanderens historik i R1 ligger kun i browseren (ttR1Hist), ikke i koden, som er offentlig:
+    // { d: "2026-12-22", p: { spillerId: [tabt, spil, 1 hvis han taber oftere end ventet] } }
+    function r1Data(s) {
+      var h = LS_get("ttR1Hist", null);
+      if (!h || !h.p) return null;
+      return h.p[s.pickHome ? s.e.a : s.e.h] || 0;
+    }
+    function r1Units(s) {
+      var x = r1Data(s);
+      return x === null || (x && x[2]) ? 3 : 2; // uden liste paa computeren gaelder den gamle plan
+    }
+    function r1Historik(s) {
+      var x = r1Data(s),
+        navn = s.pickHome ? s.e.an : s.e.hn;
+      if (x === null) return "historiklisten mangler på denne computer";
+      return x ? navn + " har tabt " + x[0] + " af " + x[1] + " i R1" : navn + ": ingen historik i R1 (under 15 kampe)";
+    }
     function sendMulige(ligaer) {
       if (mulMode() === "fra") return Promise.resolve();
       var nye = mulige(ligaer).filter(function (x) {
@@ -374,7 +391,7 @@
                   ", " +
                   NAVN[s.type] +
                   ") | " +
-                  indsats(s.type) +
+                  indsats(s.type, s) +
                   (od ? " | odds nu " + od : "")
                 );
               })
@@ -789,7 +806,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.0.2",
+      t = "9.1.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -948,7 +965,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.0.2)",
+          "TT-scanner kører (v9.1.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1411,7 +1428,8 @@
       var n = e.e,
         i = e.o,
         r = o[e.type],
-        a = "",
+        r1u = r1Units(e),
+        a = "R1" === e.type ? " | " + E(r1Historik(e)) : "",
         l = i && i.pre ? (e.pickHome ? i.pre[0] : i.pre[1]) : null;
       if ((l && (a += " | før kamp: <b>" + l + "</b> (min. " + r.kamp + ")"), "inprogress" !== n.st))
         return (
@@ -1429,7 +1447,7 @@
                     ? '<b style="color:#34d399">1 unit</b>'
                     : '<b style="color:#f87171">spil ikke (for lav odds)</b>';
             if ("R1" === e) {
-              var i = "3 units moneyline + 1 unit −1,5 sæt (min. " + o.R1.hcp.toFixed(2) + ")";
+              var i = r1u + " units moneyline + 1 unit −1,5 sæt (min. " + o.R1.hcp.toFixed(2) + ")";
               return null == t
                 ? "tjek odds: moneyline ≥" + n.pre2.toFixed(2) + " → <b>" + i + "</b>"
                 : t >= n.pre2
@@ -1512,10 +1530,17 @@
         a
       );
     }
-    function indsats(t) {
+    function indsats(t, s) {
       var n = m[t];
       return "R1" === t
-        ? "3 units moneyline (min. " + n.pre2.toFixed(2) + ") + 1 unit −1,5 sæt (min. " + o.R1.hcp.toFixed(2) + ")"
+        ? r1Historik(s) +
+            " | " +
+            r1Units(s) +
+            " units moneyline (min. " +
+            n.pre2.toFixed(2) +
+            ") + 1 unit −1,5 sæt (min. " +
+            o.R1.hcp.toFixed(2) +
+            ")"
         : "R2" === t || "LS" === t
           ? "2 units ved odds ≥" + n.pre2.toFixed(2) + ", 1 unit ved " + n.pre1.toFixed(2) + "–" + (n.pre2 - 0.01).toFixed(2)
           : "1 unit ved odds ≥" + n.pre1.toFixed(2);
@@ -1721,7 +1746,7 @@
                         "</div>";
                     }),
                     (e +=
-                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 3 units moneyline + 1 unit −1,5 sæt. R2: maks 2 units. Øvrige: 1 unit (Liga Pro Ⓐ maks 2). Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp (1 unit; Liga Pro Ⓐ maks 2). Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
+                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 3 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 2 units, + 1 unit −1,5 sæt. R2: maks 2 units. Øvrige: 1 unit (Liga Pro Ⓐ maks 2). Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp (1 unit; Liga Pro Ⓐ maks 2). Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
                     (document.getElementById("tts-body").innerHTML = e));
                   var r = {
                     R1: "R1",
@@ -1759,7 +1784,7 @@
                                   : e.why || "";
                           })(e) +
                           " | " +
-                          indsats(e.type) +
+                          indsats(e.type, e) +
                           (i ? " | odds nu " + i : "") +
                           link(e.e),
                       );
