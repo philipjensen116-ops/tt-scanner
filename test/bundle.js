@@ -123,12 +123,12 @@
                   .join("_")
               ];
             });
-            if (!d) {
+            {
               for (var p = {}, c = [], f = i; f < e.length && e[f].t - r.t <= 18000; f++) {
                 var m = e[f];
                 if (!(l.indexOf(m.h) < 0 || l.indexOf(m.a) < 0 || p[I(m)]) && ((p[I(m)] = 1), c.push(m), 6 === c.length)) break;
               }
-              if (6 === c.length) {
+              if (6 === c.length && !(d && foer[I(c[4])] && foer[I(c[5])])) {
                 var tidlig = function (g) {
                   return c.slice(0, 4).some(function (x) {
                     return I(x) === I(g) && g.t - x.t > 600; // samme kamp kan staa to gange paa Sofascore
@@ -156,7 +156,7 @@
                         P: l,
                         rr: c,
                         sidste: e.some(function (g) {
-                          return g.t >= c[4].t && g.t <= c[5].t && c.indexOf(g) < 0 && I(g) === I(c[4]);
+                          return g.t > c[4].t + 600 && g.t <= c[5].t && c.indexOf(g) < 0 && I(g) === I(c[4]);
                         })
                           ? [c[4]]
                           : c.slice(4),
