@@ -286,7 +286,7 @@
       return x.slice().sort().join() === y.slice().sort().join();
     };
     // alle indbyrdes par findes i tidsrummet, og ingen af spillerne moeder andre imens
-    var lukket = function (P, t0, t1) {
+    var lukket = function (P, t0, t1, rentFra) {
       var par = {},
         rent = true;
       ev.forEach(function (g) {
@@ -294,7 +294,7 @@
         var x = P.indexOf(g.h) >= 0,
           y = P.indexOf(g.a) >= 0;
         if (x && y) par[I(g)] = Math.min(par[I(g)] || 1e12, g.t);
-        else if ((x || y) && B(g)) rent = false;
+        else if ((x || y) && B(g) && g.t >= (rentFra || t0)) rent = false;
       });
       return { par: par, n: Object.keys(par).length, rent: rent };
     };
@@ -374,7 +374,7 @@
             return mod(g, e.h) === e.a;
           })[0];
           if (m && ens(o3.concat(e.h), q3.concat(e.a)) && new Set(o3).size === 3) {
-            var L6 = lukket([e.h].concat(o3), t3 - 2400, e.t - 1),
+            var L6 = lukket([e.h].concat(o3), t3 - 2400, e.t - 1, t3),
               slut = Math.max.apply(
                 null,
                 Object.keys(L6.par).map(function (k) {
