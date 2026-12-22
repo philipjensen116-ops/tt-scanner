@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.0.1
+// @version      9.0.2
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @run-at       document-idle
@@ -64,6 +64,22 @@
       return !liste.some(function (g) {
         return g.id !== n.id && g.t > t5 && g.t < n.t && (g.h === n.h || g.a === n.h || g.h === n.a || g.a === n.a);
       });
+    }
+    // Moeder de to spillere bagefter en faelles modstander, men ikke hinanden igen, er kampen starten paa en ny pulje.
+    function nyPulje(liste, n) {
+      var hm = {},
+        am = {};
+      liste.forEach(function (g) {
+        if (g.t <= n.t || g.t > n.t + 10800) return;
+        if (g.h === n.h || g.a === n.h) hm[g.h === n.h ? g.a : g.h] = 1;
+        if (g.h === n.a || g.a === n.a) am[g.h === n.a ? g.a : g.h] = 1;
+      });
+      return (
+        !hm[n.a] &&
+        Object.keys(hm).some(function (x) {
+          return am[x];
+        })
+      );
     }
     function alle(q) {
       return q.d.concat(q.b, q.p, q.c, q.f).filter(function (s) {
@@ -144,7 +160,7 @@
         return x.slice().sort().join() === y.slice().sort().join();
       };
       // alle indbyrdes par findes i tidsrummet, og ingen af spillerne moeder andre imens
-      var lukket = function (P, t0, t1) {
+      var lukket = function (P, t0, t1, rentFra) {
         var par = {},
           rent = true;
         ev.forEach(function (g) {
@@ -152,20 +168,17 @@
           var x = P.indexOf(g.h) >= 0,
             y = P.indexOf(g.a) >= 0;
           if (x && y) par[I(g)] = Math.min(par[I(g)] || 1e12, g.t);
-          else if ((x || y) && B(g)) rent = false;
+          else if ((x || y) && B(g) && g.t >= (rentFra || t0)) rent = false;
         });
         return { par: par, n: Object.keys(par).length, rent: rent };
       };
-      // hvor mange indbyrdes kampe er spillet i traek foer e (4-5 = sidste puljerunde, 6-7 = finale/bronze)
-      var plads = function (P, e) {
-        var n = 0,
-          t = e.t;
-        for (var i = e.i - 1; i >= 0 && t - ev[i].t <= 2700; i--)
-          if (P.indexOf(ev[i].h) >= 0 && P.indexOf(ev[i].a) >= 0) {
-            n++;
-            t = ev[i].t;
-          }
-        return n;
+      // Har begge par allerede moedt hinanden lige foer de fire kampe, er e en finale eller starten paa en ny pulje.
+      var begge = function (p1, p2, t0) {
+        return [p1, p2].every(function (q) {
+          return by[q[0]].some(function (g) {
+            return mod(g, q[0]) === q[1] && g.t < t0 && t0 - g.t <= 7200;
+          });
+        });
       };
       ev.forEach(function (e) {
         if (e.t < fra || e.t >= til || !B(e)) return;
@@ -190,7 +203,16 @@
             var L4 = lukket(P, t0, Math.max(e.t, xy.t)),
               a = vundet(H2, e.h),
               b = vundet(A2, e.a);
-            if (L4.n === 6 && L4.rent && plads(P, e) < 6) {
+            var foerE = ev
+              .filter(function (g) {
+                return g.t >= t0 && g.i < e.i && P.indexOf(g.h) >= 0 && P.indexOf(g.a) >= 0;
+              })
+              .filter(function (g, i, L) {
+                return !L.slice(0, i).some(function (x) {
+                  return I(x) === I(g) && g.t - x.t <= 600;
+                });
+              }).length;
+            if (L4.n === 6 && L4.rent && foerE <= 5 && !begge([e.h, e.a], oh, t0)) {
               if (liga === 0) {
                 if (a === 2 && b === 2 && !(w(OPG2, e.a) && !w(OPG2, e.h))) add("R2", false);
                 if (a + b === 1) add("R1", a === 1);
@@ -228,7 +250,7 @@
               return mod(g, e.h) === e.a;
             })[0];
             if (m && ens(o3.concat(e.h), q3.concat(e.a)) && new Set(o3).size === 3) {
-              var L6 = lukket([e.h].concat(o3), t3 - 2400, e.t - 1),
+              var L6 = lukket([e.h].concat(o3), t3 - 2400, e.t - 1, t3),
                 slut = Math.max.apply(
                   null,
                   Object.keys(L6.par).map(function (k) {
@@ -236,7 +258,7 @@
                   }),
                 );
               var lav = Math.min(m.hc, m.ac);
-              if (L6.n === 6 && L6.rent && e.t - slut <= 10800) {
+              if (L6.n === 6 && L6.rent && Math.max(H3[2].t, A3[2].t) <= slut && e.t - slut <= 10800 && !nyPulje(ev, e)) {
                 if (liga === 2 && lav === 2) add("SR32", M(m) !== e.h);
                 if (liga === 3 && lav === 0) add("LR30", M(m) === e.h);
               }
@@ -387,11 +409,23 @@
       window.__ttAlerted[k] = 1;
       LS_set("ttAlerted", a);
     }
+    function glem(k) {
+      var a = LS_get("ttAlerted", {});
+      delete a[k];
+      delete window.__ttAlerted[k];
+      LS_set("ttAlerted", a);
+    }
     // ---------- log og natlig kontrol ----------
     function logSpil(s) {
       var L = LS_get("ttLog", []).filter(function (x) {
         return Date.now() - x.at < 2592e5;
       });
+      if (
+        L.some(function (x) {
+          return x.id === s.e.id && x.type === s.type;
+        })
+      )
+        return;
       L.push({ id: s.e.id, t: s.e.t, type: s.type, pick: s.pick, navn: s.e.hn + " – " + s.e.an, at: Date.now() });
       LS_set("ttLog", L);
     }
@@ -447,7 +481,7 @@
             .then(function (r) {
               if (r && r.events) lig[o[1]] = lig[o[1]].concat(r.events);
               return new Promise(function (ok) {
-                setTimeout(ok, 1500);
+                setTimeout(ok, 5000);
               });
             });
         }, Promise.resolve())
@@ -543,7 +577,7 @@
           t.slice(0, 4).forEach(function (e) {
             B(e) && i[M(e)]++;
           }),
-          t.slice(4).forEach(function (e) {
+          e.sidste.forEach(function (e) {
             if ("finished" !== e.st)
               if (n < 4) u.push({ e: e, m4: t[3] });
               else {
@@ -598,7 +632,7 @@
             B(e) && i[M(e)]++;
           }),
           4 === n &&
-            t.slice(4).forEach(function (e) {
+            e.sidste.forEach(function (e) {
               if ("finished" !== e.st) {
                 var t = i[e.h],
                   n = i[e.a];
@@ -614,6 +648,7 @@
                 n.t > t[5].t + 10800 ||
                 n.t > h + 10800 ||
                 !foerstEfter(LISTER[2], t[5].t, n) ||
+                nyPulje(LISTER[2], n) ||
                 e.P.indexOf(n.h) < 0 ||
                 e.P.indexOf(n.a) < 0
               )) {
@@ -645,7 +680,7 @@
             B(e) && i[M(e)]++;
           }),
           4 === n &&
-            t.slice(4).forEach(function (e) {
+            e.sidste.forEach(function (e) {
               if ("finished" !== e.st) {
                 var t = i[e.h],
                   n = i[e.a];
@@ -663,6 +698,7 @@
                 n.t > t[5].t + 10800 ||
                 n.t > v + 10800 ||
                 !foerstEfter(LISTER[3], t[5].t, n) ||
+                nyPulje(LISTER[3], n) ||
                 e.P.indexOf(n.h) < 0 ||
                 e.P.indexOf(n.a) < 0
               )) {
@@ -753,7 +789,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.0.1",
+      t = "9.0.2",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -912,7 +948,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.0.1)",
+          "TT-scanner kører (v9.0.2)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -942,7 +978,7 @@
       var e = document.getElementById("tts-tg");
       e && (e.innerHTML = g() ? '📱 Telegram: <b style="color:#34d399">aktiv</b>' : '📱 Telegram: <b style="color:#fbbf24">ikke sat op</b>');
     }
-    function b(e, t, stille) {
+    function b(e, t, stille, fejlet) {
       var n = g();
       if (n)
         try {
@@ -954,6 +990,7 @@
               })
               .catch(function (r) {
                 if (nr < 3) setTimeout(proev, Math.max(5e3 * nr, 1e3 * ((r && r.parameters && r.parameters.retry_after) || 0)), nr + 1);
+                else if (fejlet) fejlet();
               });
           })(1);
         } catch (e) {}
@@ -1032,9 +1069,10 @@
     function I(e) {
       return Math.min(e.h, e.a) + "_" + Math.max(e.h, e.a);
     }
-    function L(e) {
+    function L(e, streng) {
       return fetch(e, { signal: AbortSignal.timeout(2e4) }).then(function (e) {
-        if (403 === e.status) throw new Error("403");
+        if (403 === e.status || 429 === e.status) throw new Error("403");
+        if (streng && e.status >= 500) throw new Error("serverfejl");
         return e.ok ? e.json() : null;
       });
     }
@@ -1055,7 +1093,11 @@
     }
     function j(e, t, n, stille) {
       if (!sendt(e)) {
-        (husk(e), b(t, n, stille), stille || O());
+        (husk(e),
+          b(t, n, stille, function () {
+            glem(e); // naaede ikke frem: sendes igen ved naeste scanning, hvis spillet stadig er aabent
+          }),
+          stille || O());
         try {
           !stille && "Notification" in window && "granted" === Notification.permission && new Notification(t, { body: n, tag: e });
         } catch (e) {}
@@ -1074,7 +1116,7 @@
       return n.at && Date.now() - n.at < t
         ? Promise.resolve(n.j)
         : (n.p ||
-            (n.p = L(e).then(
+            (n.p = L(e, true).then(
               function (e) {
                 return ((n.at = Date.now()), (n.j = e), (n.p = null), e);
               },
@@ -1295,26 +1337,44 @@
     }
     function F(e) {
       for (var t = {}, n = NOW() / 1e3, i = 0; i < e.length; i++)
-        for (var r = e[i], o = i + 1; o < e.length && e[o].t - r.t <= 2400; o++) {
+        for (var r = e[i], o = i + 1; o < e.length && e[o].t - r.t <= 3600; o++) {
           var a = e[o];
           if (a.h !== r.h && a.h !== r.a && a.a !== r.h && a.a !== r.a) {
             var l = [r.h, r.a, a.h, a.a],
-              s = l.slice().sort().join(",") + "|" + Math.floor(r.t / 21600);
+              s = l.slice().sort().join(",") + "|" + r.id;
             if (!t[s]) {
-              for (var d = !1, u = i - 1; u >= 0 && r.t - e[u].t <= 2700; u--)
-                if (l.indexOf(e[u].h) >= 0 && l.indexOf(e[u].a) >= 0) {
-                  d = !0;
-                  break;
-                }
-              if (!d) {
-                for (var p = {}, c = [], f = i; f < e.length && e[f].t - r.t <= 14400; f++) {
+              for (var foer = {}, u = i - 1; u >= 0 && r.t - e[u].t <= 7200; u--)
+                if (l.indexOf(e[u].h) >= 0 && l.indexOf(e[u].a) >= 0) foer[I(e[u])] = 1;
+              var d = Object.keys(foer).some(function (k) {
+                var q = k.split("_").map(Number);
+                return foer[
+                  l
+                    .filter(function (x) {
+                      return q.indexOf(x) < 0;
+                    })
+                    .sort(function (x, y) {
+                      return x - y;
+                    })
+                    .join("_")
+                ];
+              });
+              {
+                for (var p = {}, c = [], f = i; f < e.length && e[f].t - r.t <= 18000; f++) {
                   var m = e[f];
                   if (!(l.indexOf(m.h) < 0 || l.indexOf(m.a) < 0 || p[I(m)]) && ((p[I(m)] = 1), c.push(m), 6 === c.length)) break;
                 }
-                if (6 === c.length) {
+                if (6 === c.length && !(d && foer[I(c[4])] && foer[I(c[5])])) {
+                  var tidlig = function (g) {
+                    return c.slice(0, 4).some(function (x) {
+                      return I(x) === I(g) && g.t - x.t > 600; // samme kamp kan staa to gange paa Sofascore
+                    });
+                  };
                   for (var h = !1, v = 0; v < e.length; v++) {
                     var g = e[v];
-                    if (!(g.t < c[0].t || g.t > c[5].t) && l.indexOf(g.h) >= 0 != l.indexOf(g.a) >= 0) {
+                    if (
+                      !(g.t < c[0].t || g.t > c[5].t) &&
+                      (l.indexOf(g.h) >= 0 != l.indexOf(g.a) >= 0 || (l.indexOf(g.h) >= 0 && c.indexOf(g) < 0 && tidlig(g)))
+                    ) {
                       h = !0;
                       break;
                     }
@@ -1327,7 +1387,16 @@
                       l.every(function (e) {
                         return 2 === k[e];
                       }) &&
-                        (c[5].t < n - 10800 || (t[s] = { P: l, rr: c })));
+                        (c[5].t < n - 10800 ||
+                          (t[s] = {
+                            P: l,
+                            rr: c,
+                            sidste: e.some(function (g) {
+                              return g.t > c[4].t + 600 && g.t <= c[5].t && c.indexOf(g) < 0 && I(g) === I(c[4]);
+                            })
+                              ? [c[4]]
+                              : c.slice(4),
+                          })));
                   }
                 }
               }
@@ -1706,7 +1775,9 @@
                       })));
                   PAUSE = 0;
                   hjerteslag(t);
-                  return sendMulige(LIG).then(kontrol);
+                  return sendMulige(LIG).then(function () {
+                    kontrol();
+                  });
                 });
               })
               .catch(function (e) {
