@@ -222,7 +222,6 @@
                 if (a === 2 && b === 1 && w(OPG2, e.h)) add("G21", false);
                 if (b === 2 && a === 1 && w(OPG2, e.a)) add("G21", true);
               }
-              if (liga === 2 && a + b === 3) add("SD", a === 1);
               if (liga === 3) {
                 if (a === b && a !== 1) add("LS", false);
                 if (a + b === 1) add("LR1", a === 1);
@@ -307,8 +306,9 @@
     var MULMODE = ["lyd", "stille", "fra"],
       MULTXT = { lyd: "Mulige spil: med lyd", stille: "Mulige spil: lydløst", fra: "Mulige spil: fra" };
     function mulMode() {
-      var v = LS_get("ttMulige", "lyd");
-      return MULMODE.indexOf(v) >= 0 ? v : "lyd";
+      // fra som standard siden 9.5.0; ny noegle, saa et gammelt valg i browseren ikke slaar dem til igen
+      var v = LS_get("ttMulige2", "fra");
+      return MULMODE.indexOf(v) >= 0 ? v : "fra";
     }
     function link(e) {
       return e.slug && e.cid ? "\nhttps://www.sofascore.com/table-tennis/match/" + e.slug + "/" + e.cid + "#id:" + e.id : "";
@@ -553,6 +553,7 @@
       Object.keys(G).forEach(function (k) {
         var x = G[k],
           e = kendt[x.id];
+        if (x.type === "SD") return; // Setka ① udgik i 9.5.0
         if (x.t * 1e3 < fra || x.t * 1e3 >= til || !e || !B(e)) return;
         if (!F[k] || F[k].pick !== x.pick) forkerte.push(R(x.t) + " " + NAVN[x.type] + ": " + x.pick + " (" + x.navn + ")");
       });
@@ -700,15 +701,6 @@
           t.slice(0, 4).forEach(function (e) {
             B(e) && i[M(e)]++;
           }),
-          4 === n &&
-            e.sidste.forEach(function (e) {
-              if ("finished" !== e.st) {
-                var t = i[e.h],
-                  n = i[e.a];
-                ((1 === t && 2 === n) || (2 === t && 1 === n)) &&
-                  c.push({ e: e, type: "SD", why: "1-1 mod 2-0", pick: 1 === t ? e.hn : e.an, pickHome: 1 === t });
-              }
-            }),
           t.every(B) &&
             r.forEach(function (n) {
               if (!(
@@ -886,7 +878,6 @@
           G02: { kamp: 1.5, live: {} },
           G21: { kamp: 1.75, live: {} },
           R2X: { kamp: 9.99, live: {} },
-          SD: { kamp: 2, live: {} },
           S5: { kamp: 1.55, live: {} },
           SR32: { kamp: 1.95, live: {} },
           LS: { kamp: 1.7, live: {} },
@@ -906,7 +897,7 @@
         document.body.appendChild(u),
         (document.getElementById("tts-mul").textContent = MULTXT[mulMode()]),
         (document.getElementById("tts-mul").onclick = function () {
-          LS_set("ttMulige", MULMODE[(MULMODE.indexOf(mulMode()) + 1) % 3]);
+          LS_set("ttMulige2", MULMODE[(MULMODE.indexOf(mulMode()) + 1) % 3]);
           this.textContent = MULTXT[mulMode()];
         }),
         (document.getElementById("tts-close").onclick = function () {
@@ -1000,11 +991,15 @@
           R2: { trin: [[1.4, 3]], hcp: 2.15 },
           E32: { trin: [[1.8, 2]] },
           E31: { off: !0 },
-          EK: { trin: [[1.85, 1]] },
+          EK: {
+            trin: [
+              [2.05, 2],
+              [1.85, 1],
+            ],
+          },
           G02: { trin: [[1.5, 1]] },
           G21: { trin: [[1.75, 1]] },
           R2X: { off: !0, msg: "spil ikke: din R2-spiller er selv opgiver som 2-0 (−6 % ROI uden for stikprøven)" },
-          SD: { trin: [[2, 1]] },
           S5: { trin: [[1.55, 1]] },
           SR32: { trin: [[1.95, 1]] },
           LS: { trin: [[1.7, 2]] },
@@ -1106,27 +1101,24 @@
                   : "EK" === e.type
                     ? (t =
                         "<b>Situation:</b> omkamp samme dag; spilleren tabte første møde 2-3 og har haft kortest pause. Vundet 58–60 % hvert år (ca. 10.000 kampe). ROI foreløbig +24 % (276 spil med odds, usikkert)")
-                    : "SD" === e.type
+                    : "S5" === e.type
                       ? (t =
-                          "<b>Situation:</b> 1-1-spiller (kæmper for finalen) mod 2-0-spiller. Vundet 51 % i 2026 (2.299 kampe), så der skal odds 2,00 til")
-                      : "S5" === e.type
+                          "<b>Situation:</b> sidste puljekamp; 2-1-spiller (kæmper for at gå videre) mod 0-3-spiller (ude). <b>ROI +15 %</b> (203 spil, holdt i begge halvår)")
+                      : "LS" === e.type
                         ? (t =
-                            "<b>Situation:</b> sidste puljekamp; 2-1-spiller (kæmper for at gå videre) mod 0-3-spiller (ude). <b>ROI +15 %</b> (203 spil, holdt i begge halvår)")
-                        : "LS" === e.type
+                            "<b>Situation:</b> samme stilling i sidste puljekamp (begge i finalen eller begge i bronzekampen) – udespilleren har vundet langt oftere siden dec. 2025. <b>ROI +34,5 %</b> (698 spil med odds, positiv i alle kvartaler). Nyt mønster – kan vende")
+                        : "LR1" === e.type
                           ? (t =
-                              "<b>Situation:</b> samme stilling i sidste puljekamp (begge i finalen eller begge i bronzekampen) – udespilleren har vundet langt oftere siden dec. 2025. <b>ROI +34,5 %</b> (698 spil med odds, positiv i alle kvartaler). Nyt mønster – kan vende")
-                          : "LR1" === e.type
+                              "<b>Situation:</b> 1-1-spiller (kæmper for finalen) mod 0-2-spiller. Vundet 60 % over 3 år (5.307 kampe, forv. 52 %). <b>ROI +21 %</b> (542 spil med odds)")
+                          : "LS5" === e.type
                             ? (t =
-                                "<b>Situation:</b> 1-1-spiller (kæmper for finalen) mod 0-2-spiller. Vundet 60 % over 3 år (5.307 kampe, forv. 52 %). <b>ROI +21 %</b> (542 spil med odds)")
-                            : "LS5" === e.type
+                                "<b>Situation:</b> 5-mandspulje, sidste kamp: 2-1-spiller mod 0-3-spiller (ude). Vundet 67 % (474 kampe, forv. 55 %). ROI +26 % (75 spil, usikkert)")
+                            : "LR30" === e.type
                               ? (t =
-                                  "<b>Situation:</b> 5-mandspulje, sidste kamp: 2-1-spiller mod 0-3-spiller (ude). Vundet 67 % (474 kampe, forv. 55 %). ROI +26 % (75 spil, usikkert)")
-                              : "LR30" === e.type
-                                ? (t =
-                                    "<b>Situation:</b> finale/bronze mod samme modstander, som han slog 3-0 i puljen. Vundet 62 % (4.780 kampe, forv. 52 %), svagere i 2026 (ca. 58 %). ROI: ikke målt endnu")
-                                : "SR32" === e.type &&
-                                  (t =
-                                    "<b>Situation:</b> finale/bronze mod samme modstander, som vandt 3-2 i puljen. Taberen vinder omkampen 55,5 % (3.305 kampe). <b>ROI +8 % ved odds 1,95, +11 % ved 2,00</b> (ingen odds på Sofascore)"),
+                                  "<b>Situation:</b> finale/bronze mod samme modstander, som han slog 3-0 i puljen. Vundet 62 % (4.780 kampe, forv. 52 %), svagere i 2026 (ca. 58 %). ROI: ikke målt endnu")
+                              : "SR32" === e.type &&
+                                (t =
+                                  "<b>Situation:</b> finale/bronze mod samme modstander, som vandt 3-2 i puljen. Taberen vinder omkampen 55,5 % (3.305 kampe). <b>ROI +8 % ved odds 1,95, +11 % ved 2,00</b> (ingen odds på Sofascore)"),
         t ? '<br><span style="opacity:.75;font-size:11px">' + t + "</span>" : ""
       );
     }
@@ -1646,7 +1638,9 @@
             ") + 1 unit −1,5 sæt (min. " +
             o.R1.hcp.toFixed(2) +
             ")"
-        : trinTekst(n.trin) + saetTekst(n);
+        : "EK" === t
+          ? "Odds under " + mindste(t).toFixed(2) + ": spil ikke. " + trinTekst(n.trin)
+          : trinTekst(n.trin) + saetTekst(n);
     }
     function saetTekst(n) {
       return n.hcp ? (n.trin.length > 1 ? ", og i begge tilfælde" : "") + " + 1 unit på −1,5 sæt ved odds ≥" + n.hcp.toFixed(2) : "";
@@ -1811,9 +1805,9 @@
                               " – kun til info, spil ikke (−2,5 % ROI med rigtige odds)</div>");
                       }),
                     (e +=
-                      '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: ① 1-1 mod 2-0 → 1-1-spilleren (min. 2,00) · ② 5-mandspulje 2-1 mod 0-3 → 2-1-spilleren (min. 1,55) · ③ omkamp efter 3-2 → taberen fra første møde (min. 1,95)</div>'),
+                      '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: ② 5-mandspulje 2-1 mod 0-3 → 2-1-spilleren (min. 1,55) · ③ omkamp efter 3-2 → taberen fra første møde (min. 1,95)</div>'),
                     c.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
-                  var n = { SD: "①", S5: "②", SR32: "③" };
+                  var n = { S5: "②", SR32: "③" };
                   (c
                     .sort(function (e, t) {
                       return e.e.t - t.e.t;
@@ -1866,7 +1860,7 @@
                         "</div>";
                     }),
                     (e +=
-                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite E32 og Liga Pro Ⓐ: 2 units. TT Elite ②: 1 unit (≥1,85). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,70) og 2-2 (førte 2-1: ≥1,70 / udlignede fra 1-2: ≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
+                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite E32 og Liga Pro Ⓐ: 2 units. TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,70) og 2-2 (førte 2-1: ≥1,70 / udlignede fra 1-2: ≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
                     (document.getElementById("tts-body").innerHTML = e));
                   var r = {
                     R1: "R1",
@@ -1875,7 +1869,6 @@
                     EK: "TT Elite ②",
                     G02: "Opgiverspil",
                     G21: "Opgiverspil",
-                    SD: "Setka ①",
                     S5: "Setka ②",
                     SR32: "Setka ③",
                     LS: "Liga Pro Ⓐ",
