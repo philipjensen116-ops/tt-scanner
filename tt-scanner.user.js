@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.2.0
+// @version      9.2.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @run-at       document-idle
@@ -328,7 +328,7 @@
     }
     function r1Units(s) {
       var x = r1Data(s);
-      return x && x[2] ? 4 : 2; // uden historik eller liste er spillet et almindeligt R1
+      return x && x[2] ? 4 : 3; // uden historik eller liste er spillet et almindeligt R1
     }
     function r1Historik(s) {
       var x = r1Data(s),
@@ -805,7 +805,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.2.0",
+      t = "9.2.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -969,7 +969,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.2.0)",
+          "TT-scanner kører (v9.2.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1780,7 +1780,7 @@
                         "</div>";
                     }),
                     (e +=
-                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 2 units, + 1 unit −1,5 sæt. R2: 3 units. TT Elite og Liga Pro Ⓐ Ⓑ: 2 units. Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
+                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units. TT Elite og Liga Pro Ⓐ Ⓑ: 2 units. Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
                     (document.getElementById("tts-body").innerHTML = e));
                   var r = {
                     R1: "R1",
