@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.3.0
+// @version      9.3.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -806,7 +806,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.3.0",
+      t = "9.3.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -958,6 +958,7 @@
               [1.75, 2],
               [1.6, 1],
             ],
+            hcp: 2.15,
           },
           LS5: { trin: [[1.65, 1]], hcp: 2.15 },
           LR30: { trin: [[1.85, 1]] },
@@ -970,7 +971,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.3.0)",
+          "TT-scanner kører (v9.3.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1490,8 +1491,11 @@
             var k = n.trin.find(function (x) {
               return t >= x[0];
             });
-            if (!k && n.hcp && t >= mindste(e)) return "kampvinder: spil ikke (for lav odds)<b>" + saetTekst(n) + "</b>";
-            return k ? '<b style="color:#34d399">' + enh(k[1]) + saetTekst(n) + "</b>" : '<b style="color:#f87171">spil ikke (for lav odds)</b>';
+            if (!k && n.hcp && t >= mindste(e))
+              return "kampvinder: spil ikke (for lav odds), <b>kun" + saetTekst({ trin: [], hcp: n.hcp }).replace(" +", "") + "</b>";
+            return k
+              ? '<b style="color:#34d399">' + enh(k[1]) + saetTekst({ trin: [], hcp: n.hcp }) + "</b>"
+              : '<b style="color:#f87171">spil ikke (for lav odds)</b>';
           })(e.type, l)
         );
       var d = ((e.pickHome ? n.hc : n.ac) || 0) + "-" + ((e.pickHome ? n.ac : n.hc) || 0),
@@ -1577,7 +1581,7 @@
         : trinTekst(n.trin) + saetTekst(n);
     }
     function saetTekst(n) {
-      return n.hcp ? " + 1 unit på −1,5 sæt ved odds ≥" + n.hcp.toFixed(2) : "";
+      return n.hcp ? (n.trin.length > 1 ? ", og i begge tilfælde" : "") + " + 1 unit på −1,5 sæt ved odds ≥" + n.hcp.toFixed(2) : "";
     }
     // trin: [mindste odds, units] med det hoejeste trin foerst
     function trinTekst(trin) {
@@ -1766,7 +1770,7 @@
                         "</div>";
                     }),
                     (e +=
-                      '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Czech Liga Pro – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: Ⓐ samme stilling i sidste runde → udespilleren (2U ≥1,70) · Ⓑ 1-1 mod 0-2 → 1-1 (2U ≥1,75 / 1U ≥1,60) · Ⓒ 5-mandspulje 2-1 mod 0-3 → 2-1 (1U ≥1,65 + 1U −1,5 sæt ≥2,15) · Ⓓ omkamp efter 3-0 → vinderen igen (1U ≥1,85)</div>'),
+                      '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Czech Liga Pro – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: Ⓐ samme stilling i sidste runde → udespilleren (2U ≥1,70) · Ⓑ 1-1 mod 0-2 → 1-1 (2U ≥1,75 / 1U ≥1,60, + 1U −1,5 sæt ≥2,15) · Ⓒ 5-mandspulje 2-1 mod 0-3 → 2-1 (1U ≥1,65 + 1U −1,5 sæt ≥2,15) · Ⓓ omkamp efter 3-0 → vinderen igen (1U ≥1,85)</div>'),
                     f.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
                   var i = { LS: "Ⓐ", LR1: "Ⓑ", LS5: "Ⓒ", LR30: "Ⓓ" };
                   (f
@@ -1793,7 +1797,7 @@
                         "</div>";
                     }),
                     (e +=
-                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units + 1 unit −1,5 sæt. Liga Pro Ⓒ: 1 + 1. TT Elite og Liga Pro Ⓐ Ⓑ: 2 units. Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
+                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite og Liga Pro Ⓐ: 2 units. Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
                     (document.getElementById("tts-body").innerHTML = e));
                   var r = {
                     R1: "R1",
