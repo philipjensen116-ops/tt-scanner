@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.3.1
+// @version      9.4.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -806,7 +806,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.3.1",
+      t = "9.4.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -825,8 +825,8 @@
         }
       });
       var o = {
-          R1: { kamp: 1.5, hcp: 2.3, live: { "0-1": 2.26, "1-1": 1.5, "1-2": 2.9, "2-2": 1.55 } },
-          R2: { kamp: 1.4, live: { "0-1": 2.4, "1-1": 1.45, "1-2": 2.8, "2-2": 1.5 } },
+          R1: { kamp: 1.5, hcp: 2.3, live: { "0-1": 2.65, "1-1": 1.7, "1-2": 3.45, "2-2": 1.75 } },
+          R2: { kamp: 1.4, live: { "0-1": 3.1, "1-1": 1.8, "1-2": 4.1, "2-2": 1.95 } },
           E32: { kamp: 1.8, s1: 1.7, hcp: 2.3, live: {} },
           E31: { kamp: 1.77, live: {} },
           G02: { kamp: 1.5, live: {} },
@@ -840,7 +840,7 @@
           LS5: { kamp: 1.65, live: {} },
           LR30: { kamp: 1.85, live: {} },
         },
-        s = { R1: ["2-2"], R2: [], E32: [], E31: [] };
+        s = { R1: ["1-1", "2-2"], R2: [], E32: [], E31: [] };
       window.__ttAlerted = window.__ttAlerted || {};
       var d = null,
         u = document.createElement("div");
@@ -971,7 +971,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.3.1)",
+          "TT-scanner kører (v9.4.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1235,6 +1235,7 @@
                         hc: t.homeScore ? t.homeScore.current : null,
                         ac: t.awayScore ? t.awayScore.current : null,
                         s: P(t),
+                        ns: nuSaet(t),
                         slug: t.slug,
                         cid: t.customId,
                       });
@@ -1506,8 +1507,8 @@
               var r = e.e.s[i];
               r[0] > r[1] == !!e.pickHome && n++;
             }
-            if (2 === n) return { min: 1.5, note: "førte 2-1" };
-            if (1 === n) return { min: 1.75, note: "udlignede fra 1-2" };
+            if (2 === n) return { min: 1.7, note: "førte 2-1, modstanderen har lige udlignet" };
+            if (1 === n) return { min: 1.85, note: "udlignede fra 1-2" };
           }
           return { min: (o[e.type].live || {})[t] || null, note: "" };
         })(e, d),
@@ -1516,20 +1517,7 @@
           var r,
             a = i || o[e].live[t];
           if (!a) return { u: 0, txt: "" };
-          if (
-            !(r =
-              "R1" !== e || ("1-1" !== t && "2-2" !== t)
-                ? "R2" !== e || ("1-1" !== t && "2-2" !== t)
-                  ? ("R1" !== e && "R2" !== e) || ("0-1" !== t && "1-2" !== t)
-                    ? []
-                    : [[a + 0.2, 1]]
-                  : [[a, 1]]
-                : [
-                    [a + 0.25, 2],
-                    [a, 1],
-                  ]).length
-          )
-            return { u: 0, txt: "" };
+          if (!(r = "R1" === e || "R2" === e ? [[a, 1]] : []).length) return { u: 0, txt: "" };
           if (null == n)
             return {
               u: null,
@@ -1552,20 +1540,42 @@
         (s[e.type] || []).indexOf(d) >= 0 &&
           c &&
           0 !== f.u &&
+          refillAaben(e) &&
           j(
             n.id + "|" + d,
-            t + ": " + e.pick + " " + d + " i sæt" + (p.note ? " (" + p.note + ")" : ""),
+            t + " refill: " + e.pick + " " + d + " i sæt" + (p.note ? " (" + p.note + ")" : ""),
             n.hn +
               " – " +
               n.an +
-              " | 1 unit ved live-odds ≥" +
+              " | 1 unit ekstra ved live-odds ≥" +
               c.toFixed(2) +
-              ", 2 units ved ≥" +
-              (c + 0.25).toFixed(2) +
-              (u ? " | live-odds nu " + u : " | tjek live-odds"),
+              (u ? " | live-odds nu " + u : " | tjek live-odds") +
+              (n.ns
+                ? " | " +
+                  e.pick +
+                  " er " +
+                  (e.pickHome ? n.ns[0] + "-" + n.ns[1] : n.ns[1] + "-" + n.ns[0]) +
+                  " i " +
+                  ((n.hc || 0) + (n.ac || 0) + 1) +
+                  ". sæt"
+                : "") +
+              "\nGælder kun, når sættet lige er begyndt. Højst ét refill pr. kamp." +
+              link(n),
           ),
         a
       );
+    }
+    // Er spilleren allerede 4 point eller mere bagud i saettet, passer mindsteoddset ikke laengere
+    function refillAaben(e) {
+      var q = e.e.ns;
+      return !q || (e.pickHome ? q[1] - q[0] : q[0] - q[1]) < 4;
+    }
+    // pointstillingen i det saet, der spilles nu
+    function nuSaet(t) {
+      var h = t.homeScore || {},
+        a = t.awayScore || {},
+        k = "period" + ((h.current || 0) + (a.current || 0) + 1);
+      return h[k] == null || a[k] == null ? null : [h[k], a[k]];
     }
     function indsats(t, s) {
       var n = m[t];
@@ -1797,7 +1807,7 @@
                         "</div>";
                     }),
                     (e +=
-                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite og Liga Pro Ⓐ: 2 units. Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + live ved R1 2-2 (førte 2-1: ≥1,50 / udlignede fra 1-2: ≥1,75). ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
+                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite og Liga Pro Ⓐ: 2 units. Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,70) og 2-2 (førte 2-1: ≥1,70 / udlignede fra 1-2: ≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Mulige spil sendes, når kun én kamp mangler at blive afgjort. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
                     (document.getElementById("tts-body").innerHTML = e));
                   var r = {
                     R1: "R1",
