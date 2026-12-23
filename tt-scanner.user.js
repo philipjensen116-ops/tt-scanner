@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.7.0
+// @version      9.8.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -851,7 +851,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.7.0",
+      t = "9.8.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -932,6 +932,11 @@
             )
               ? null
               : e && e.token;
+          // samme bot: chatten kendes allerede (og getUpdates er optaget af lyt)
+          if (t && e.chat)
+            return void k(e, "TT-scanner forbundet ✅", "Du får nu besked her om nye spil, live-alarmer og pauser.").then(function (r) {
+              r.ok || alert("Kunne ikke sende til Telegram: " + (r.description || "ukendt fejl"));
+            });
           (t || (t = (prompt("Indsæt bot-token fra @BotFather (gemmes kun i denne browser):") || "").trim()),
             t &&
               fetch("https://api.telegram.org/bot" + t + "/getUpdates")
@@ -1021,7 +1026,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.7.0)",
+          "TT-scanner kører (v9.8.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1031,6 +1036,7 @@
         );
       }
       (V(), (window.__ttScanTimer = setInterval(V, 6e4)));
+      lyt();
     }
     function g() {
       try {
@@ -1040,23 +1046,198 @@
         return null;
       }
     }
-    function k(e, t, n, stille) {
+    function k(e, t, n, stille, knapper) {
       var i = new URLSearchParams({ chat_id: String(e.chat), text: t + "\n" + n, disable_web_page_preview: "true" });
       if (stille) i.set("disable_notification", "true");
+      if (knapper) i.set("reply_markup", JSON.stringify({ inline_keyboard: knapper }));
       return fetch("https://api.telegram.org/bot" + e.token + "/sendMessage", { method: "POST", body: i }).then(function (e) {
         return e.json();
       });
+    }
+    // ---------- 9.8: 👍/👎 paa spilbeskederne ----------
+    // Svarene ligger i localStorage ttSvar: { "<kamp-id>" eller "<kamp-id>r<stilling>": { navn, pick, od, fra, svar, hcp, fik, fikHcp, grund, sendt, at } }
+    // hcp: 1 = tog −1,5 saet, 0 = kun vinder, 2 = −1,5 var ikke aabent
+    // Alt laeses ud af selve beskeden, saa det er lige meget, hvilken computer der sendte den.
+    var GRUND = { l: "Ikke åbent", o: "For lave odds", n: "Nåede det ikke", a: "Andet" };
+    function laesBesked(txt) {
+      var id = /#id:(\d+)/.exec(txt),
+        hoved = /^🏓 (.+?) · (?:kl\. (\S+)|(\d-\d) i sæt)/.exec(txt),
+        spil = /👉 (.+?) vinder(?: live)?(?: @ (\d+\.\d+))?/.exec(txt),
+        fra = /Min\. odds: (\d+\.\d+)/.exec(txt);
+      if (!id || !hoved || !spil) return null;
+      return {
+        k: id[1] + (hoved[3] ? "r" + hoved[3] : ""),
+        navn: hoved[1],
+        kl: hoved[2] || "",
+        pick: spil[1],
+        od: spil[2] ? +spil[2] : null,
+        fra: fra ? +fra[1] : null,
+        harHcp: txt.indexOf("−1,5 sæt") > 0,
+      };
+    }
+    function svarOpdater(m, felter) {
+      var S = LS_get("ttSvar", {}),
+        r = S[m.k] || { navn: m.navn, pick: m.pick, kl: m.kl, od: m.od, fra: m.fra, sendt: Date.now() };
+      Object.keys(felter).forEach(function (f) {
+        r[f] = felter[f];
+      });
+      S[m.k] = r;
+      LS_set("ttSvar", S);
+      return r;
+    }
+    function svarSendt(txt) {
+      var m = laesBesked(txt);
+      if (!m) return null;
+      svarOpdater(m, {});
+      return tastatur(m, {});
+    }
+    function tastatur(m, r) {
+      var kn = function (tekst, d) {
+        return { text: tekst, callback_data: "s|" + d };
+      };
+      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")]];
+      if (r.svar === "nej")
+        return r.grund
+          ? [[kn("👎 " + GRUND[r.grund] + (r.fik ? " (" + r.fik.toFixed(2) + ")" : "") + " · ret", "ret")]]
+          : [
+              [kn("🔒 Ikke åbent", "g-l"), kn("📉 For lave odds", "g-o")],
+              [kn("⏱ Nåede det ikke", "g-n"), kn("Andet", "g-a")],
+            ];
+      if (m.harHcp && r.hcp == null) return [[kn("Også −1,5 sæt", "h-1"), kn("Kun vinder", "h-0")], [kn("🔒 −1,5 ikke åbent", "h-2")]];
+      if (!r.fik) return [(m.od ? [kn("Samme odds " + m.od.toFixed(2), "same")] : []).concat(kn("✏️ Skriv odds", "skriv")), [kn("↩︎ Ret", "ret")]];
+      return [
+        [
+          kn(
+            "✅ @ " +
+              r.fik.toFixed(2) +
+              (r.hcp === 1 ? " + −1,5" + (r.fikHcp ? " @ " + r.fikHcp.toFixed(2) : "") : r.hcp === 2 ? " (−1,5 ikke åbent)" : "") +
+              " · ret",
+            "ret",
+          ),
+        ],
+      ];
+    }
+    function tg(metode, felter) {
+      var c = g();
+      return fetch("https://api.telegram.org/bot" + c.token + "/" + metode, { method: "POST", body: new URLSearchParams(felter) }).then(function (r) {
+        return r.json();
+      });
+    }
+    function visTastatur(msg, m, r) {
+      return tg("editMessageReplyMarkup", {
+        chat_id: String(msg.chat.id),
+        message_id: String(msg.message_id),
+        reply_markup: JSON.stringify({ inline_keyboard: tastatur(m, r) }),
+      }).catch(function () {});
+    }
+    // Et tryk paa en knap
+    function tryk(q) {
+      var m = q.message && laesBesked(q.message.text || ""),
+        d = String(q.data || "").slice(2),
+        svar = "",
+        r;
+      if (m && String(q.data).slice(0, 2) === "s|") {
+        var ny = { at: Date.now() };
+        if (d === "ja") ny = { svar: "ja", grund: null, at: ny.at };
+        else if (d === "nej") ny = { svar: "nej", hcp: null, fik: null, fikHcp: null, at: ny.at };
+        else if (d === "ret") ny = { svar: null, grund: null, hcp: null, fik: null, fikHcp: null, at: ny.at };
+        else if (d.slice(0, 2) === "g-" && GRUND[d.slice(2)]) ny.grund = d.slice(2);
+        else if (d.slice(0, 2) === "h-") ny.hcp = +d.slice(2);
+        else if (d === "same") ny.fik = m.od;
+        // knapper kan vaere trykket paa en besked, den anden computer sendte: udfyld det, tastaturet allerede viser
+        if (d.slice(0, 2) === "g-") ny.svar = "nej";
+        if (d.slice(0, 2) === "h-" || d === "same" || d === "skriv") ny.svar = "ja";
+        r = svarOpdater(m, ny);
+        if (d === "skriv")
+          svar =
+            m.harHcp && r.hcp === 1
+              ? "Svar på beskeden med dine odds, først vinder, så −1,5. Fx: 1.72 2.30"
+              : "Svar på beskeden med dine odds, fx 1.72";
+        if (d === "g-o") svar = "Svar gerne på beskeden med de odds, du kunne få";
+        visTastatur(q.message, m, r);
+      }
+      return tg("answerCallbackQuery", svar ? { callback_query_id: q.id, text: svar, show_alert: "true" } : { callback_query_id: q.id }).catch(
+        function () {},
+      );
+    }
+    // Et svar paa en spilbesked med odds, fx "1.72" eller "1,72 2,30"
+    function oddsSvar(msg) {
+      var m = msg.reply_to_message && laesBesked(msg.reply_to_message.text || ""),
+        tal = (String(msg.text || "").match(/\d+[.,]\d+/g) || [])
+          .map(function (x) {
+            return +x.replace(",", ".");
+          })
+          .filter(function (x) {
+            return x > 1 && x < 100;
+          });
+      if (!m || !tal.length) return Promise.resolve();
+      var foer = LS_get("ttSvar", {})[m.k] || {},
+        ny = { fik: tal[0], at: Date.now() };
+      if (foer.svar !== "nej") {
+        ny.svar = "ja";
+        if (tal[1] && m.harHcp) {
+          ny.hcp = 1;
+          ny.fikHcp = tal[1];
+        }
+      }
+      return visTastatur(msg.reply_to_message, m, svarOpdater(m, ny));
+    }
+    // Lytter hele tiden efter tryk. Kun den fane, der scanner, koerer dette.
+    function lyt() {
+      var c = g();
+      if (!c) return void setTimeout(lyt, 6e4);
+      var bot = c.token.split(":")[0],
+        naeste = LS_get("ttTgOffset", {}),
+        vent = 0,
+        start = Date.now();
+      fetch("https://api.telegram.org/bot" + c.token + "/getUpdates", {
+        method: "POST",
+        body: new URLSearchParams({
+          offset: String(naeste.bot === bot ? naeste.n : 0),
+          timeout: "25",
+          allowed_updates: '["message","callback_query"]',
+        }),
+        signal: AbortSignal.timeout(4e4),
+      })
+        .then(function (r) {
+          return r.json();
+        })
+        .then(function (r) {
+          // 409: den anden computer lytter lige nu. Vent, saa de skiftes.
+          if (!r.ok) return void (vent = 3e4);
+          if (!r.result.length && Date.now() - start < 5e3) vent = 5e3; // tomt svar med det samme: loeb ikke loebsk
+          return r.result.reduce(function (foer, u) {
+            return foer
+              .then(function () {
+                var q = u.callback_query,
+                  chat = q ? q.message && q.message.chat : u.message && u.message.chat;
+                if (!chat || String(chat.id) !== String(c.chat)) return;
+                return q ? tryk(q) : oddsSvar(u.message);
+              })
+              .catch(function () {})
+              .then(function () {
+                LS_set("ttTgOffset", { bot: bot, n: u.update_id + 1 });
+              });
+          }, Promise.resolve());
+        })
+        .catch(function () {
+          vent = 3e4;
+        })
+        .then(function () {
+          // uden timer naar alt er vel: Chrome bremser timere i skjulte faner til en gang i minuttet
+          vent ? setTimeout(lyt, vent) : lyt();
+        });
     }
     function y() {
       var e = document.getElementById("tts-tg");
       e && (e.innerHTML = g() ? '📱 Telegram: <b style="color:#34d399">aktiv</b>' : '📱 Telegram: <b style="color:#fbbf24">ikke sat op</b>');
     }
-    function b(e, t, stille, fejlet) {
+    function b(e, t, stille, fejlet, knapper) {
       var n = g();
       if (n)
         try {
           (function proev(nr) {
-            k(n, e, t, stille)
+            k(n, e, t, stille, knapper)
               .then(function (r) {
                 // 429/5xx er midlertidigt. Andre afvisninger, fx forkert token, hjaelper det ikke at gentage.
                 if (r && !r.ok && (r.error_code === 429 || r.error_code >= 500)) throw r;
@@ -1167,9 +1348,15 @@
     function j(e, t, n, stille) {
       if (!sendt(e)) {
         (husk(e),
-          b(t, n, stille, function () {
-            glem(e); // naaede ikke frem: sendes igen ved naeste scanning, hvis spillet stadig er aabent
-          }),
+          b(
+            t,
+            n,
+            stille,
+            function () {
+              glem(e); // naaede ikke frem: sendes igen ved naeste scanning, hvis spillet stadig er aabent
+            },
+            svarSendt(t + "\n" + n),
+          ),
           stille || O());
         try {
           !stille && "Notification" in window && "granted" === Notification.permission && new Notification(t, { body: n, tag: e });
