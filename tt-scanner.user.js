@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.9.0
+// @version      9.9.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -583,6 +583,29 @@
         })
         .catch(function () {});
     }
+    // Facit kan forveksle anden runde i en ny pulje med en omkamp efter puljen. Kun spil, som reglen ogsaa giver
+    // lige foer kampstart, taeller med.
+    function ogsaaFoerKampen(ev, k, s) {
+      var gem = NOW,
+        q = [[], [], [], []];
+      q[k] = ev
+        .filter(function (g) {
+          return Math.abs(g.t - s.e.t) < 36000;
+        })
+        .map(function (g) {
+          return g.t < s.e.t ? g : Object.assign({}, g, { st: "notstarted", w: null });
+        });
+      NOW = function () {
+        return s.e.t * 1e3 - 5e3;
+      };
+      try {
+        return alle(classify(q)).some(function (x) {
+          return x.e.id === s.e.id && x.type === s.type;
+        });
+      } finally {
+        NOW = gem;
+      }
+    }
     function rapport(lig, dag, fra, til, delvis) {
       var F = {},
         G = {},
@@ -601,6 +624,7 @@
         facit(spillet, k, fra / 1e3, til / 1e3).forEach(function (s) {
           // TT Elite ② blev foerst meldt fra den dag, 9.5.0 blev installeret
           if (s.type === "EK" && s.e.t * 1e3 < LS_get("ttEkStart", 0) + 6e5) return;
+          if ((s.type === "SR32" || s.type === "LR30") && !ogsaaFoerKampen(spillet, k, s)) return;
           F[s.e.id + s.type] = s;
         });
       });
@@ -608,8 +632,14 @@
         G[x.id + x.type] = x;
       });
       var P = LS_get("ttPauser", []);
+      // samme spil kan staa under to regler (TT Elite E32 og ②)
+      var samme = function (id, pick, L) {
+        return Object.keys(L).some(function (k) {
+          return String(L[k].e ? L[k].e.id : L[k].id) === String(id) && L[k].pick === pick;
+        });
+      };
       Object.keys(F).forEach(function (k) {
-        if (G[k] && G[k].pick === F[k].pick) return;
+        if (samme(F[k].e.id, F[k].pick, G)) return;
         var s = F[k],
           t = s.e.t * 1e3 - 3e5,
           linje = R(s.e.t) + " " + NAVN[s.type] + ": " + s.pick + " (" + s.e.hn + " – " + s.e.an + ")";
@@ -625,7 +655,7 @@
           e = kendt[x.id];
         if (x.type === "SD") return; // Setka ① udgik i 9.5.0
         if (x.t * 1e3 < fra || x.t * 1e3 >= til || !e || !B(e)) return;
-        if (!F[k] || F[k].pick !== x.pick) forkerte.push(R(x.t) + " " + NAVN[x.type] + ": " + x.pick + " (" + x.navn + ")");
+        if (!samme(x.id, x.pick, F)) forkerte.push(R(x.t) + " " + NAVN[x.type] + ": " + x.pick + " (" + x.navn + ")");
       });
       var n = Object.keys(F).length,
         fejl = mangler.length + slukket.length + forkerte.length;
@@ -921,7 +951,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.9.0",
+      t = "9.9.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -1096,7 +1126,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.9.0)",
+          "TT-scanner kører (v9.9.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1783,7 +1813,7 @@
     }
     function F(e) {
       for (var t = {}, n = NOW() / 1e3, i = 0; i < e.length; i++)
-        for (var r = e[i], o = i + 1; o < e.length && e[o].t - r.t <= 3600; o++) {
+        for (var r = e[i], o = i + 1; o < e.length && e[o].t - r.t <= 7200; o++) {
           var a = e[o];
           if (a.h !== r.h && a.h !== r.a && a.a !== r.h && a.a !== r.a) {
             var l = [r.h, r.a, a.h, a.a],
@@ -1957,6 +1987,10 @@
       );
     }
     // Er spilleren allerede 4 point eller mere bagud i saettet, passer mindsteoddset ikke laengere
+    // Bliver den afgoerende kamp foerst faerdig, naar den naeste er begyndt, naar beskeden stadig ud i foerste saet.
+    function ligeStartet(e) {
+      return "inprogress" === e.e.st && !e.e.hc && !e.e.ac && e.e.t * 1e3 > Date.now() - 9e5 && refillAaben(e);
+    }
     function refillAaben(e) {
       var q = e.e.ns;
       return !q || (e.pickHome ? q[1] - q[0] : q[0] - q[1]) < 4;
@@ -2234,13 +2268,20 @@
                     LR30: "Liga Pro Ⓓ",
                   };
                   (d.concat(b, p, c, f).forEach(function (e) {
-                    if (r[e.type] && "notstarted" === e.e.st) {
+                    if (r[e.type] && ("notstarted" === e.e.st || ligeStartet(e))) {
                       if (!sendt("ny|" + e.e.id + "|" + e.type)) logSpil(e);
                       var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
                       j(
                         "ny|" + e.e.id + "|" + e.type,
                         "🏓 " + r[e.type] + (e.giver ? " ★" : "") + " · kl. " + R(e.e.t),
-                        "\n" + e.e.hn + " – " + e.e.an + "\n" + trappe(e.type, e) + link(e.e),
+                        "\n" +
+                          e.e.hn +
+                          " – " +
+                          e.e.an +
+                          ("notstarted" === e.e.st ? "" : "\n⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum") +
+                          "\n" +
+                          trappe(e.type, e) +
+                          link(e.e),
                       );
                     }
                   }),
