@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.9.2
+// @version      9.10.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -526,6 +526,25 @@
         LS_set("ttPauser", P);
       }
       LS_set("ttHeartbeat", { ver: ver, t: nu, loaded: Math.round(performance.timeOrigin) });
+      vagtPing();
+    }
+    // Vagten: en adresse hos hc-ping.com faar et tomt kald efter hver vellykket scanning.
+    // Udebliver kaldene, sender Healthchecks.io selv besked, ogsaa naar computeren er slukket.
+    function vagtPing() {
+      var a = LS_get("ttVagt", "");
+      if (!/^https:\/\/hc-ping\.com\/[0-9a-f-]{36}$/i.test(a)) return Promise.resolve(false);
+      try {
+        return fetch(a, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" }).then(
+          function (r) {
+            return r.ok;
+          },
+          function () {
+            return false;
+          },
+        );
+      } catch (e) {
+        return Promise.resolve(false);
+      }
     }
     function dato(ms) {
       return new Date(ms).toLocaleDateString("sv-SE", { timeZone: "Europe/Copenhagen" });
@@ -951,7 +970,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.9.2",
+      t = "9.10.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -993,12 +1012,21 @@
         (u.style.cssText =
           "position:fixed;top:12px;right:12px;z-index:2147483647;width:min(480px,95vw);max-height:85vh;overflow:auto;background:#111827;color:#f3f4f6;font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:12px 14px;"),
         (u.innerHTML =
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px">TT-scanner</b><span id="tts-time" style="opacity:.7"></span><span><button id="tts-alarm" style="margin-right:6px">Slå alarmer til</button><button id="tts-refresh" style="margin-right:6px">Opdater</button><button id="tts-close">Luk</button></span></div><div style="font-size:11px;opacity:.85;margin-bottom:4px"><span id="tts-tg"></span> <button id="tts-tgbtn">Opsæt Telegram</button> <button id="tts-tgtest">Test</button> <button id="tts-mul"></button> <span id="tts-relay" style="opacity:.7">· alternativ: <button id="tts-relaybtn">ntfy-fane</button></span></div><div id="tts-alert"></div><div id="tts-body">Henter...</div>'),
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px">TT-scanner</b><span id="tts-time" style="opacity:.7"></span><span><button id="tts-alarm" style="margin-right:6px">Slå alarmer til</button><button id="tts-refresh" style="margin-right:6px">Opdater</button><button id="tts-close">Luk</button></span></div><div style="font-size:11px;opacity:.85;margin-bottom:4px"><span id="tts-tg"></span> <button id="tts-tgbtn">Opsæt Telegram</button> <button id="tts-tgtest">Test</button> <button id="tts-mul"></button> <button id="tts-vagt">Vagt</button> <span id="tts-relay" style="opacity:.7">· alternativ: <button id="tts-relaybtn">ntfy-fane</button></span></div><div id="tts-alert"></div><div id="tts-body">Henter...</div>'),
         document.body.appendChild(u),
         (document.getElementById("tts-mul").textContent = MULTXT[mulMode()]),
         (document.getElementById("tts-mul").onclick = function () {
           LS_set("ttMulige2", MULMODE[(MULMODE.indexOf(mulMode()) + 1) % 3]);
           this.textContent = MULTXT[mulMode()];
+        }),
+        (document.getElementById("tts-vagt").onclick = function () {
+          var v = prompt("Indsæt ping-adressen fra Healthchecks.io (gemmes kun i denne browser). Tom adresse slår vagten fra:", LS_get("ttVagt", ""));
+          if (v === null) return;
+          LS_set("ttVagt", v.trim());
+          if (!v.trim()) return void alert("Vagten er slået fra.");
+          vagtPing().then(function (ok) {
+            alert(ok ? "Vagten er slået til ✅" : "Adressen virker ikke. Den skal begynde med https://hc-ping.com/");
+          });
         }),
         (document.getElementById("tts-close").onclick = function () {
           (clearInterval(window.__ttScanTimer), u.remove());
@@ -1126,7 +1154,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.9.2)",
+          "TT-scanner kører (v9.10.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
