@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.5.0
+// @version      9.6.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -851,7 +851,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.5.0",
+      t = "9.6.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -1021,7 +1021,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.5.0)",
+          "TT-scanner kører (v9.6.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1531,7 +1531,7 @@
             var n = m[e];
             if (n.off) return '<b style="color:#9ca3af">' + (n.msg || "spil ikke (ingen fordel med rigtige odds)") + "</b>";
             if ("R1" === e) {
-              var i = r1u + " units moneyline + 1 unit −1,5 sæt (min. " + o.R1.hcp.toFixed(2) + ")";
+              var i = r1u + " units moneyline + 1 unit −1,5 sæt";
               return null == t
                 ? "tjek odds: moneyline ≥" + n.pre2.toFixed(2) + " → <b>" + i + "</b>"
                 : t >= n.pre2
@@ -1597,17 +1597,20 @@
             n.hn +
               " – " +
               n.an +
-              " | 1 unit ekstra ved live-odds ≥" +
+              "\n\nLIVE, KAMPVINDER\nUnder " +
               c.toFixed(2) +
-              (u ? " | live-odds nu " + u : " | tjek live-odds") +
+              ": spil ikke\nFra " +
+              c.toFixed(2) +
+              ": 1 unit ekstra\n" +
+              (u ? "Sofascore live nu: " + u.toFixed(2) + "\n" : "") +
               (n.ns
-                ? " | " +
+                ? "\n" +
                   e.pick +
                   " er " +
                   (e.pickHome ? n.ns[0] + "-" + n.ns[1] : n.ns[1] + "-" + n.ns[0]) +
                   " i " +
                   ((n.hc || 0) + (n.ac || 0) + 1) +
-                  ". sæt"
+                  ". sæt."
                 : "") +
               "\nGælder kun, når sættet lige er begyndt. Højst ét refill pr. kamp." +
               link(n),
@@ -1630,17 +1633,26 @@
     function indsats(t, s) {
       var n = m[t];
       return "R1" === t
-        ? r1Historik(s) +
-            " | " +
-            r1Units(s) +
-            " units moneyline (min. " +
-            n.pre2.toFixed(2) +
-            ") + 1 unit −1,5 sæt (min. " +
-            o.R1.hcp.toFixed(2) +
-            ")"
+        ? r1Historik(s) + " | " + r1Units(s) + " units moneyline (min. " + n.pre2.toFixed(2) + ") + 1 unit −1,5 sæt"
         : "EK" === t
           ? "Odds under " + mindste(t).toFixed(2) + ": spil ikke. " + trinTekst(n.trin)
           : trinTekst(n.trin) + saetTekst(n);
+    }
+    // Indsatsen i Telegram-beskeden: en linje pr. oddstrin, laveste odds foerst
+    function trappe(t, s) {
+      var n = m[t],
+        trin = ("R1" === t ? [[n.pre2, r1Units(s)]] : n.trin).slice().reverse(),
+        od = oddsFor(s),
+        nu = 0;
+      var linjer = ["KAMPVINDER", "Under " + trin[0][0].toFixed(2) + ": spil ikke"];
+      trin.forEach(function (x, i) {
+        if (od && od >= x[0]) nu = x[1];
+        linjer.push((trin[i + 1] ? x[0].toFixed(2) + "–" + (trin[i + 1][0] - 0.01).toFixed(2) : "Fra " + x[0].toFixed(2)) + ": " + enh(x[1]));
+      });
+      if (od) linjer.push("Sofascore nu: " + od.toFixed(2) + " (" + (nu ? enh(nu) : "spil ikke") + ")");
+      if ("R1" === t) linjer.push("", "−1,5 SÆT", "1 unit sammen med kampvinder (går i nul ved ca. 2.10)");
+      else if (n.hcp) linjer.push("", "−1,5 SÆT", "Under " + n.hcp.toFixed(2) + ": spil ikke", "Fra " + n.hcp.toFixed(2) + ": 1 unit");
+      return linjer.join("\n");
     }
     function saetTekst(n) {
       return n.hcp ? (n.trin.length > 1 ? ", og i begge tilfælde" : "") + " + 1 unit på −1,5 sæt ved odds ≥" + n.hcp.toFixed(2) : "";
@@ -1886,20 +1898,25 @@
                         e.e.hn +
                           " – " +
                           e.e.an +
-                          " | " +
+                          "\n\n" +
+                          trappe(e.type, e) +
+                          "\n\nHvorfor: " +
                           (function (e) {
                             var t = e.pickHome ? e.e.an : e.e.hn;
                             return "R1" === e.type
-                              ? "1-1 mod 0-2: " + e.pick + " kæmper for at gå videre, " + t + " er ude" + (e.giver ? " (og er opgiver)" : "")
+                              ? e.pick +
+                                  " (1-1) kæmper for at gå videre, " +
+                                  t +
+                                  " (0-2) er ude" +
+                                  (e.giver ? " og er opgiver" : "") +
+                                  ". " +
+                                  r1Historik(e)
                               : "R2" === e.type
-                                ? "begge 2-0 (begge videre) – spil udespilleren" + (e.giver ? " (hjemmespilleren er opgiver)" : "")
+                                ? "begge er videre (2-0), spil udespilleren" + (e.giver ? ". Hjemmespilleren er opgiver" : "")
                                 : "E32" === e.type || "EK" === e.type
-                                  ? "omkamp efter 3-2 (" + e.firstTxt + "), " + e.pick + " tabte og har haft kortere pause"
+                                  ? "omkamp. " + e.pick + " tabte første møde (" + e.firstTxt + ") og har haft kortere pause"
                                   : e.why || "";
                           })(e) +
-                          " | " +
-                          indsats(e.type, e) +
-                          (i ? " | odds nu " + i : "") +
                           link(e.e),
                       );
                     }
