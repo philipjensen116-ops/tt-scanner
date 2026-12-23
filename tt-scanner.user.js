@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.10.0
+// @version      9.10.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -12,8 +12,33 @@
 // @grant        none
 // ==/UserScript==
 (function () {
+  // Den gamle bogmaerke-udgave (8.x) har udgaaede regler og sender uden at spoerge den nye. Den finder Telegram-noeglen
+  // i ttTelegram og sin kode i ttScannerSrc, saa begge flyttes. Starter den alligevel i fanen, stoppes den her.
+  // Den nye scanner har derfor egne navne til panel og timer, som 8.x ikke kan lukke.
+  function stopGammel() {
+    var p = document.getElementById("tt-scanner-panel");
+    if (!p) return;
+    clearInterval(window.__ttScanTimer);
+    p.remove();
+  }
+  // Kun fra start(), altsaa med laasen: en aaben fane med en aeldre 9.x bruger stadig ttTelegram.
+  function flytNoegle() {
+    try {
+      var gl = localStorage.getItem("ttTelegram"),
+        kode = localStorage.getItem("ttScannerSrc");
+      if (gl && !localStorage.getItem("ttTg9")) localStorage.setItem("ttTg9", gl);
+      if (gl && localStorage.getItem("ttTg9")) localStorage.removeItem("ttTelegram");
+      if (kode) {
+        localStorage.setItem("ttScannerSrcGammel", kode);
+        localStorage.removeItem("ttScannerSrc");
+      }
+    } catch (e) {}
+  }
+  setInterval(stopGammel, 2e3);
   // Hele scanneren ligger i start(), som koerer een gang i den fane, der har laasen.
   function start() {
+    flytNoegle();
+    stopGammel();
     var LIG,
       PAUSE = 0;
     var NOW = function () {
@@ -969,17 +994,17 @@
       return { d: d, u: u, p: p, c: c, f: f, b: b };
     }
 
-    var e = "tt-scanner-panel",
-      t = "9.10.0",
+    var e = "tt-scanner-panel9",
+      t = "9.10.1",
       n = document.getElementById(e);
-    if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
+    if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
       var i = !1,
         r = [];
       window.addEventListener("message", function (e) {
         if ("https://ntfy.sh" === e.origin && e.data && e.data.ttRelayReady) {
           i = !0;
-          var t = document.getElementById("tts-relay");
+          var t = document.getElementById("tt9-relay");
           for (t && (t.innerHTML = '· ntfy: <b style="color:#34d399">aktiv</b>'); r.length;) {
             var n = r.shift();
             try {
@@ -1012,14 +1037,14 @@
         (u.style.cssText =
           "position:fixed;top:12px;right:12px;z-index:2147483647;width:min(480px,95vw);max-height:85vh;overflow:auto;background:#111827;color:#f3f4f6;font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.45);padding:12px 14px;"),
         (u.innerHTML =
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px">TT-scanner</b><span id="tts-time" style="opacity:.7"></span><span><button id="tts-alarm" style="margin-right:6px">Slå alarmer til</button><button id="tts-refresh" style="margin-right:6px">Opdater</button><button id="tts-close">Luk</button></span></div><div style="font-size:11px;opacity:.85;margin-bottom:4px"><span id="tts-tg"></span> <button id="tts-tgbtn">Opsæt Telegram</button> <button id="tts-tgtest">Test</button> <button id="tts-mul"></button> <button id="tts-vagt">Vagt</button> <span id="tts-relay" style="opacity:.7">· alternativ: <button id="tts-relaybtn">ntfy-fane</button></span></div><div id="tts-alert"></div><div id="tts-body">Henter...</div>'),
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px">TT-scanner</b><span id="tt9-time" style="opacity:.7"></span><span><button id="tt9-alarm" style="margin-right:6px">Slå alarmer til</button><button id="tt9-refresh" style="margin-right:6px">Opdater</button><button id="tt9-close">Luk</button></span></div><div style="font-size:11px;opacity:.85;margin-bottom:4px"><span id="tt9-tg"></span> <button id="tt9-tgbtn">Opsæt Telegram</button> <button id="tt9-tgtest">Test</button> <button id="tt9-mul"></button> <button id="tt9-vagt">Vagt</button> <span id="tt9-relay" style="opacity:.7">· alternativ: <button id="tt9-relaybtn">ntfy-fane</button></span></div><div id="tt9-alert"></div><div id="tt9-body">Henter...</div>'),
         document.body.appendChild(u),
-        (document.getElementById("tts-mul").textContent = MULTXT[mulMode()]),
-        (document.getElementById("tts-mul").onclick = function () {
+        (document.getElementById("tt9-mul").textContent = MULTXT[mulMode()]),
+        (document.getElementById("tt9-mul").onclick = function () {
           LS_set("ttMulige2", MULMODE[(MULMODE.indexOf(mulMode()) + 1) % 3]);
           this.textContent = MULTXT[mulMode()];
         }),
-        (document.getElementById("tts-vagt").onclick = function () {
+        (document.getElementById("tt9-vagt").onclick = function () {
           var v = prompt("Indsæt ping-adressen fra Healthchecks.io (gemmes kun i denne browser). Tom adresse slår vagten fra:", LS_get("ttVagt", ""));
           if (v === null) return;
           LS_set("ttVagt", v.trim());
@@ -1028,13 +1053,13 @@
             alert(ok ? "Vagten er slået til ✅" : "Adressen virker ikke. Den skal begynde med https://hc-ping.com/");
           });
         }),
-        (document.getElementById("tts-close").onclick = function () {
-          (clearInterval(window.__ttScanTimer), u.remove());
+        (document.getElementById("tt9-close").onclick = function () {
+          (clearInterval(window.__ttScanTimer9), u.remove());
         }),
-        (document.getElementById("tts-refresh").onclick = function () {
+        (document.getElementById("tt9-refresh").onclick = function () {
           V();
         }),
-        (document.getElementById("tts-relaybtn").onclick = function () {
+        (document.getElementById("tt9-relaybtn").onclick = function () {
           ((window.__ttRelayWin = null),
             (function () {
               var e = window.__ttRelayWin;
@@ -1047,10 +1072,10 @@
               ((window.__ttRelayWin = e), (i = !1));
             })());
         }),
-        (document.getElementById("tts-tgbtn").onclick = function () {
+        (document.getElementById("tt9-tgbtn").onclick = function () {
           var e = null;
           try {
-            e = JSON.parse(localStorage.getItem("ttTelegram") || "null");
+            e = JSON.parse(localStorage.getItem("ttTg9") || "null");
           } catch (e) {}
           var t =
             e &&
@@ -1078,14 +1103,14 @@
                     });
                     if (!n.length)
                       return (
-                        localStorage.setItem("ttTelegram", JSON.stringify({ token: t, chat: null })),
+                        localStorage.setItem("ttTg9", JSON.stringify({ token: t, chat: null })),
                         void alert(
                           'Token er gemt. Åbn nu din bot i Telegram, tryk Start (eller skriv "hej"), og klik derefter på "Opsæt Telegram" igen.',
                         )
                       );
                     var i = n[n.length - 1].message.chat.id,
                       r = { token: t, chat: i };
-                    (localStorage.setItem("ttTelegram", JSON.stringify(r)),
+                    (localStorage.setItem("ttTg9", JSON.stringify(r)),
                       y(),
                       k(r, "TT-scanner forbundet ✅", "Du får nu besked her om nye spil, live-alarmer og pauser.").then(function (e) {
                         e.ok || alert("Kunne ikke sende til Telegram: " + (e.description || "ukendt fejl"));
@@ -1096,7 +1121,7 @@
                   alert("Kunne ikke kontakte Telegram. Prøv igen.");
                 }));
         }),
-        (document.getElementById("tts-tgtest").onclick = function () {
+        (document.getElementById("tt9-tgtest").onclick = function () {
           var e = g();
           e
             ? k(e, "Test fra TT-scanner", "Virker! Sådan ser en alarm ud.").then(function (e) {
@@ -1105,16 +1130,16 @@
             : alert("Opsæt Telegram først.");
         }),
         y(),
-        (document.getElementById("tts-alarm").onclick = function () {
+        (document.getElementById("tt9-alarm").onclick = function () {
           try {
             (d = d || new (window.AudioContext || window.webkitAudioContext)()).resume();
           } catch (e) {}
           (O(),
             "Notification" in window
               ? Notification.requestPermission().then(function (e) {
-                  document.getElementById("tts-alarm").textContent = "granted" === e ? "Alarmer: til" : "Kun lyd (notifikationer blokeret)";
+                  document.getElementById("tt9-alarm").textContent = "granted" === e ? "Alarmer: til" : "Kun lyd (notifikationer blokeret)";
                 })
-              : (document.getElementById("tts-alarm").textContent = "Kun lyd"));
+              : (document.getElementById("tt9-alarm").textContent = "Kun lyd"));
         }));
       var p = { day: {}, live: null, liveAt: 0 },
         c = {},
@@ -1154,7 +1179,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.10.0)",
+          "TT-scanner kører (v9.10.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1163,12 +1188,12 @@
               : ""),
         );
       }
-      (V(), (window.__ttScanTimer = setInterval(V, 6e4)));
+      (V(), (window.__ttScanTimer9 = setInterval(V, 6e4)));
       lyt();
     }
     function g() {
       try {
-        var e = JSON.parse(localStorage.getItem("ttTelegram") || "null");
+        var e = JSON.parse(localStorage.getItem("ttTg9") || "null");
         return e && e.token && e.chat ? e : null;
       } catch (e) {
         return null;
@@ -1436,7 +1461,7 @@
         });
     }
     function y() {
-      var e = document.getElementById("tts-tg");
+      var e = document.getElementById("tt9-tg");
       e && (e.innerHTML = g() ? '📱 Telegram: <b style="color:#34d399">aktiv</b>' : '📱 Telegram: <b style="color:#fbbf24">ikke sat op</b>');
     }
     function b(e, t, stille, fejlet, knapper) {
@@ -1569,7 +1594,7 @@
         try {
           !stille && "Notification" in window && "granted" === Notification.permission && new Notification(t, { body: n, tag: e });
         } catch (e) {}
-        var i = document.getElementById("tts-alert");
+        var i = document.getElementById("tt9-alert");
         i.innerHTML =
           '<div style="background:#b45309;color:#fff;border-radius:6px;padding:6px 8px;margin:4px 0"><b>' +
           E(t) +
@@ -2086,11 +2111,11 @@
             window.__ttRelayWin.postMessage({ ttping: 1 }, "https://ntfy.sh");
           } catch (e) {}
         Date.now() < f
-          ? (document.getElementById("tts-time").textContent =
+          ? (document.getElementById("tt9-time").textContent =
               "Sofascore-pause – prøver selv igen kl. " +
               new Date(f).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }))
           : ((h = !0),
-            (document.getElementById("tts-time").textContent = "opdaterer..."),
+            (document.getElementById("tt9-time").textContent = "opdaterer..."),
             Promise.all([D(15005), D(19041), D(15004), D(19039)])
               .then(function (e) {
                 e = e.map(udenSpoegelser);
@@ -2280,7 +2305,7 @@
                     }),
                     (e +=
                       '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline mod modstandere, der taber oftere end ventet i R1, ellers 3 units, + 1 unit −1,5 sæt. R2: 3 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite E32 og Liga Pro Ⓐ: 2 units. TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,70) og 2-2 (førte 2-1: ≥1,70 / udlignede fra 1-2: ≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver (R1: 81 % vundet, ROI +45 % uden for stikprøven). TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Hver nat efter kl. 3 kontrolleres gårsdagens beskeder.</div>'),
-                    (document.getElementById("tts-body").innerHTML = e));
+                    (document.getElementById("tt9-body").innerHTML = e));
                   var r = {
                     R1: "R1",
                     R2: "R2",
@@ -2313,7 +2338,7 @@
                       );
                     }
                   }),
-                    (document.getElementById("tts-time").textContent =
+                    (document.getElementById("tt9-time").textContent =
                       "kl. " +
                       new Date().toLocaleTimeString("da-DK", {
                         timeZone: "Europe/Copenhagen",
@@ -2340,17 +2365,17 @@
                           new Date(f).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }) +
                           ".",
                       ),
-                    (document.getElementById("tts-time").textContent =
+                    (document.getElementById("tt9-time").textContent =
                       "Sofascore-pause – prøver selv igen kl. " +
                       new Date(f).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }) +
                       " (ingen F5)"));
-                  var t = document.getElementById("tts-body");
+                  var t = document.getElementById("tt9-body");
                   "Henter..." === t.textContent &&
                     (t.innerHTML =
                       "Sofascore har midlertidigt spærret opslag. Scanneren holder en kort pause og prøver selv igen – du skal ikke genindlæse siden.");
                 } else
-                  ((document.getElementById("tts-time").textContent = ""),
-                    (document.getElementById("tts-body").innerHTML = "Fejl: " + E(e) + " – prøver igen om 30 sek."));
+                  ((document.getElementById("tt9-time").textContent = ""),
+                    (document.getElementById("tt9-body").innerHTML = "Fejl: " + E(e) + " – prøver igen om 30 sek."));
               })
               .then(function () {
                 h = !1;
