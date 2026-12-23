@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.6.0
+// @version      9.7.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -406,7 +406,7 @@
                 (x.g.st === "inprogress" ? " (i gang)" : " kl. " + R(x.g.t)) +
                 " være færdig.\n" +
                 txt +
-                '\nBliver det et spil, får du en "Nyt spil"-besked.' +
+                "\nBliver det et spil, får du en besked om det." +
                 link(linjer[0].b.s.e),
               mulMode() === "stille",
             );
@@ -851,7 +851,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.6.0",
+      t = "9.7.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -1021,7 +1021,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.6.0)",
+          "TT-scanner kører (v9.7.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1593,26 +1593,27 @@
           refillAaben(e) &&
           j(
             n.id + "|" + d,
-            t + " refill: " + e.pick + " " + d + " i sæt" + (p.note ? " (" + p.note + ")" : ""),
-            n.hn +
+            "🏓 R1 refill · " + d + " i sæt" + (p.note ? " (" + p.note + ")" : ""),
+            "\n" +
+              n.hn +
               " – " +
               n.an +
-              "\n\nLIVE, KAMPVINDER\nUnder " +
+              "\n👉 " +
+              e.pick +
+              " vinder live" +
+              (u ? " @ " + u.toFixed(2) : "") +
+              " (1u)\nMin. odds: " +
               c.toFixed(2) +
-              ": spil ikke\nFra " +
-              c.toFixed(2) +
-              ": 1 unit ekstra\n" +
-              (u ? "Sofascore live nu: " + u.toFixed(2) + "\n" : "") +
+              "\n\nℹ️ " +
               (n.ns
-                ? "\n" +
-                  e.pick +
+                ? e.pick +
                   " er " +
                   (e.pickHome ? n.ns[0] + "-" + n.ns[1] : n.ns[1] + "-" + n.ns[0]) +
                   " i " +
                   ((n.hc || 0) + (n.ac || 0) + 1) +
-                  ". sæt."
+                  ". sæt. "
                 : "") +
-              "\nGælder kun, når sættet lige er begyndt. Højst ét refill pr. kamp." +
+              "Kun lige i starten af sættet, højst ét refill pr. kamp." +
               link(n),
           ),
         a
@@ -1638,20 +1639,26 @@
           ? "Odds under " + mindste(t).toFixed(2) + ": spil ikke. " + trinTekst(n.trin)
           : trinTekst(n.trin) + saetTekst(n);
     }
-    // Indsatsen i Telegram-beskeden: en linje pr. oddstrin, laveste odds foerst
+    // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder @ 1.55 (3u)" og "Min. odds: 1.50 (3u)"
     function trappe(t, s) {
       var n = m[t],
         trin = ("R1" === t ? [[n.pre2, r1Units(s)]] : n.trin).slice().reverse(),
         od = oddsFor(s),
         nu = 0;
-      var linjer = ["KAMPVINDER", "Under " + trin[0][0].toFixed(2) + ": spil ikke"];
-      trin.forEach(function (x, i) {
+      trin.forEach(function (x) {
         if (od && od >= x[0]) nu = x[1];
-        linjer.push((trin[i + 1] ? x[0].toFixed(2) + "–" + (trin[i + 1][0] - 0.01).toFixed(2) : "Fra " + x[0].toFixed(2)) + ": " + enh(x[1]));
       });
-      if (od) linjer.push("Sofascore nu: " + od.toFixed(2) + " (" + (nu ? enh(nu) : "spil ikke") + ")");
-      if ("R1" === t) linjer.push("", "−1,5 SÆT", "1 unit sammen med kampvinder (går i nul ved ca. 2.10)");
-      else if (n.hcp) linjer.push("", "−1,5 SÆT", "Under " + n.hcp.toFixed(2) + ": spil ikke", "Fra " + n.hcp.toFixed(2) + ": 1 unit");
+      var linjer = [
+        "👉 " + s.pick + " vinder" + (od ? " @ " + od.toFixed(2) + (nu ? " (" + nu + "u)" : " (for lavt, spil ikke)") : " (tjek odds)"),
+        "Min. odds: " + trin[0][0].toFixed(2) + " (" + trin[0][1] + "u)",
+      ];
+      trin.slice(1).forEach(function (x) {
+        linjer.push("Fra " + x[0].toFixed(2) + ": " + x[1] + "u");
+      });
+      if ("R1" === t) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Spilles sammen med kampvinder");
+      else if (n.hcp) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Min. odds: " + n.hcp.toFixed(2));
+      if ("R1" === t) linjer.push("", "ℹ️ " + r1Historik(s));
+      if (od) linjer.push("", "📗 Odds fra Sofascore");
       return linjer.join("\n");
     }
     function saetTekst(n) {
@@ -1894,30 +1901,8 @@
                       var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
                       j(
                         "ny|" + e.e.id + "|" + e.type,
-                        "Nyt spil: " + r[e.type] + (e.giver ? " ★" : "") + " – " + e.pick + " kl. " + R(e.e.t),
-                        e.e.hn +
-                          " – " +
-                          e.e.an +
-                          "\n\n" +
-                          trappe(e.type, e) +
-                          "\n\nHvorfor: " +
-                          (function (e) {
-                            var t = e.pickHome ? e.e.an : e.e.hn;
-                            return "R1" === e.type
-                              ? e.pick +
-                                  " (1-1) kæmper for at gå videre, " +
-                                  t +
-                                  " (0-2) er ude" +
-                                  (e.giver ? " og er opgiver" : "") +
-                                  ". " +
-                                  r1Historik(e)
-                              : "R2" === e.type
-                                ? "begge er videre (2-0), spil udespilleren" + (e.giver ? ". Hjemmespilleren er opgiver" : "")
-                                : "E32" === e.type || "EK" === e.type
-                                  ? "omkamp. " + e.pick + " tabte første møde (" + e.firstTxt + ") og har haft kortere pause"
-                                  : e.why || "";
-                          })(e) +
-                          link(e.e),
+                        "🏓 " + r[e.type] + (e.giver ? " ★" : "") + " · kl. " + R(e.e.t),
+                        "\n" + e.e.hn + " – " + e.e.an + "\n" + trappe(e.type, e) + link(e.e),
                       );
                     }
                   }),
