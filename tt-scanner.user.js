@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.9.1
+// @version      9.9.2
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -617,9 +617,9 @@
         ev.forEach(function (e) {
           kendt[e.id] = e;
         });
-        // dagen er forbi: kampe, der aldrig gik i gang, blev ikke spillet
+        // dagen er forbi: kampe, der aldrig gik i gang, blev ikke spillet. Det samme gaelder walkover (en vinder, men ingen saet).
         var spillet = ev.filter(function (e) {
-          return e.st !== "notstarted";
+          return e.st !== "notstarted" && !(B(e) && !e.hc && !e.ac);
         });
         facit(spillet, k, fra / 1e3, til / 1e3).forEach(function (s) {
           // TT Elite ② blev foerst meldt fra den dag, 9.5.0 blev installeret
@@ -951,7 +951,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.9.1",
+      t = "9.9.2",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -1126,7 +1126,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.9.1)",
+          "TT-scanner kører (v9.9.2)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
