@@ -565,6 +565,29 @@
         })
         .catch(function () {});
     }
+    // Facit kan forveksle anden runde i en ny pulje med en omkamp efter puljen. Kun spil, som reglen ogsaa giver
+    // lige foer kampstart, taeller med.
+    function ogsaaFoerKampen(ev, k, s) {
+      var gem = NOW,
+        q = [[], [], [], []];
+      q[k] = ev
+        .filter(function (g) {
+          return Math.abs(g.t - s.e.t) < 36000;
+        })
+        .map(function (g) {
+          return g.t < s.e.t ? g : Object.assign({}, g, { st: "notstarted", w: null });
+        });
+      NOW = function () {
+        return s.e.t * 1e3 - 5e3;
+      };
+      try {
+        return alle(classify(q)).some(function (x) {
+          return x.e.id === s.e.id && x.type === s.type;
+        });
+      } finally {
+        NOW = gem;
+      }
+    }
     function rapport(lig, dag, fra, til, delvis) {
       var F = {},
         G = {},
@@ -583,6 +606,7 @@
         facit(spillet, k, fra / 1e3, til / 1e3).forEach(function (s) {
           // TT Elite ② blev foerst meldt fra den dag, 9.5.0 blev installeret
           if (s.type === "EK" && s.e.t * 1e3 < LS_get("ttEkStart", 0) + 6e5) return;
+          if ((s.type === "SR32" || s.type === "LR30") && !ogsaaFoerKampen(spillet, k, s)) return;
           F[s.e.id + s.type] = s;
         });
       });
@@ -590,8 +614,14 @@
         G[x.id + x.type] = x;
       });
       var P = LS_get("ttPauser", []);
+      // samme spil kan staa under to regler (TT Elite E32 og ②)
+      var samme = function (id, pick, L) {
+        return Object.keys(L).some(function (k) {
+          return String(L[k].e ? L[k].e.id : L[k].id) === String(id) && L[k].pick === pick;
+        });
+      };
       Object.keys(F).forEach(function (k) {
-        if (G[k] && G[k].pick === F[k].pick) return;
+        if (samme(F[k].e.id, F[k].pick, G)) return;
         var s = F[k],
           t = s.e.t * 1e3 - 3e5,
           linje = R(s.e.t) + " " + NAVN[s.type] + ": " + s.pick + " (" + s.e.hn + " – " + s.e.an + ")";
@@ -607,7 +637,7 @@
           e = kendt[x.id];
         if (x.type === "SD") return; // Setka ① udgik i 9.5.0
         if (x.t * 1e3 < fra || x.t * 1e3 >= til || !e || !B(e)) return;
-        if (!F[k] || F[k].pick !== x.pick) forkerte.push(R(x.t) + " " + NAVN[x.type] + ": " + x.pick + " (" + x.navn + ")");
+        if (!samme(x.id, x.pick, F)) forkerte.push(R(x.t) + " " + NAVN[x.type] + ": " + x.pick + " (" + x.navn + ")");
       });
       var n = Object.keys(F).length,
         fejl = mangler.length + slukket.length + forkerte.length;
@@ -976,7 +1006,7 @@
     }
     function F(e) {
       for (var t = {}, n = NOW() / 1e3, i = 0; i < e.length; i++)
-        for (var r = e[i], o = i + 1; o < e.length && e[o].t - r.t <= 3600; o++) {
+        for (var r = e[i], o = i + 1; o < e.length && e[o].t - r.t <= 7200; o++) {
           var a = e[o];
           if (a.h !== r.h && a.h !== r.a && a.a !== r.h && a.a !== r.a) {
             var l = [r.h, r.a, a.h, a.a],
@@ -1052,13 +1082,13 @@ function replay(R,k,fra,til,step){
  var A=R.map(function(r){return{id:r[0],t:r[1],slut:r[2],st:r[3],h:r[4],a:r[5],hn:r[6],an:r[7],w:r[8],hc:r[9],ac:r[10]}}).sort(function(x,y){return x.t-y.t||x.id-y.id});
  var ud={gl:{},ny:{}},gem=NOW,spN=0;
  for(var T=fra;T<til;T+=step){NOW=function(){return T*1e3};
-  var L=A.filter(function(e){return Math.abs(e.t-T)<36000}).map(function(e){var c=Object.assign({},e);if(e.st==="finished"){if(T<e.t){c.st="notstarted";c.w=null;c.hc=c.ac=null}else if(T<e.slut){c.st="inprogress";c.w=null}}return c});
-  ["gl","ny"].forEach(function(v){var l=v==="ny"?udenSpoegelser(L):L;if(v==="ny")spN=Math.max(spN,L.length-l.length);var q=[[],[],[],[]];q[k]=l;alle(classify(q)).forEach(function(s){var n=s.e.id+s.type;if(s.e.st==="notstarted"&&!ud[v][n])ud[v][n]=[T,s.pick,s.e.t]})})}
- NOW=gem;var S=A.filter(function(e){return e.st==="finished"}),F={};
- facit(S,k,fra+3600,til-3600).forEach(function(s){F[s.e.id+s.type]=s.pick});
+  var L=A.filter(function(e){return Math.abs(e.t-T)<36000}).map(function(e){var c=Object.assign({},e);if(e.st==="finished"){if(T<e.t){c.st="notstarted";c.w=null;c.hc=c.ac=null}else if(T<e.slut){c.st="inprogress";c.w=null;c.hc=c.ac=0}}return c});
+  ["gl","ny"].forEach(function(v){var l=v==="ny"?udenSpoegelser(L):L;if(v==="ny")spN=Math.max(spN,L.length-l.length);var q=[[],[],[],[]];q[k]=l;alle(classify(q)).forEach(function(s){var n=s.e.id+s.type;if((s.e.st==="notstarted"||(v==="ny"&&s.e.st==="inprogress"&&T-s.e.t<420))&&!ud[v][n])ud[v][n]=[T,s.pick,s.e.t]})})}
+ NOW=gem;var S=A.filter(function(e){return e.st==="finished"}),F={},midt=0;
+ facit(S,k,fra+3600,til-3600).forEach(function(s){if((s.type==="SR32"||s.type==="LR30")&&!ogsaaFoerKampen(S,k,s)){midt++;return}F[s.e.id+s.type]=s.pick});
  var ids={};A.forEach(function(e){ids[e.id]=e});
- var res={facit:Object.keys(F).length,sp:spN,doede:A.filter(function(e){return e.st==="notstarted"&&e.t<til}).length};
- ["gl","ny"].forEach(function(v){var o=ud[v];res[v]={n:Object.keys(o).length,miss:Object.keys(F).filter(function(n){return!o[n]}),falsk:Object.keys(o).filter(function(n){var e=ids[parseInt(n,10)];return e&&e.st==="finished"&&o[n][2]>=fra+3600&&o[n][2]<til-3600&&F[n]!==o[n][1]})}});
+ var sm=function(n,p,L,g){return Object.keys(L).some(function(m){return parseInt(m,10)===parseInt(n,10)&&(g?L[m][1]:L[m])===p})};var res={midt:midt,facit:Object.keys(F).length,sp:spN,doede:A.filter(function(e){return e.st==="notstarted"&&e.t<til}).length};
+ ["gl","ny"].forEach(function(v){var o=ud[v];res[v]={n:Object.keys(o).length,miss:Object.keys(F).filter(function(n){return!sm(n,F[n],o,1)}),falsk:Object.keys(o).filter(function(n){var e=ids[parseInt(n,10)];return e&&e.st==="finished"&&o[n][2]>=fra+3600&&o[n][2]<til-3600&&!sm(n,o[n][1],F)})}});
  res.nye=Object.keys(ud.ny).filter(function(n){return!ud.gl[n]}).map(function(n){return n+(F[n]===ud.ny[n][1]?"+":"-")});res.tabt=Object.keys(ud.gl).filter(function(n){return!ud.ny[n]});
  return res}
 if(typeof self!=="undefined"&&typeof module==="undefined")self.onmessage=function(m){try{var d=m.data;postMessage(replay(d.R,d.k,d.fra,d.til,d.step))}catch(e){postMessage({fejl:String(e.stack||e)})}};
