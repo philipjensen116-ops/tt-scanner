@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.8.0
+// @version      9.9.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -59,6 +59,72 @@
       try {
         localStorage.setItem(k, JSON.stringify(v));
       } catch (e) {}
+    }
+    // Melder en spiller afbud, bliver de gamle kampe staaende paa Sofascore som "ikke startet", og reserven faar nye
+    // kampe ved siden af. De gamle maa ikke forstyrre puljerne (fejlen 23/12 2026: Rojka – Flesar blev aldrig meldt).
+    function udenSpoegelser(liste) {
+      var nu = NOW() / 1e3,
+        by = {},
+        spoeg = {},
+        rigtig = function (g) {
+          return g.st === "finished" || g.st === "inprogress";
+        },
+        kampe = function (g) {
+          return by[g.h].concat(by[g.a]).filter(function (o) {
+            return o.id !== g.id;
+          });
+        };
+      liste.forEach(function (g) {
+        [g.h, g.a].forEach(function (p) {
+          (by[p] = by[p] || []).push(g);
+        });
+      });
+      liste.forEach(function (g) {
+        if (g.st !== "notstarted" || g.t > nu + 300) return;
+        if (
+          kampe(g).some(function (o) {
+            // en af spillerne spiller en anden kamp paa samme tid, eller er allerede videre til en senere kamp
+            return rigtig(o) && ((I(o) !== I(g) && Math.abs(o.t - g.t) <= 300) || (g.t < nu - 1800 && o.t > g.t + 300));
+          })
+        )
+          spoeg[g.id] = 1;
+      });
+      // Den, der har meldt afbud: har en doed kamp og har ikke spillet siden. Kommende kampe tages kun ud,
+      // naar modstanderen har faaet en anden kamp i stedet.
+      var ude = function (p) {
+        var d = by[p].filter(function (g) {
+          return spoeg[g.id];
+        })[0];
+        return (
+          d &&
+          !by[p].some(function (o) {
+            return rigtig(o) && o.t >= d.t - 300;
+          })
+        );
+      };
+      var kommende = liste.filter(function (g) {
+        return (
+          g.st === "notstarted" &&
+          !spoeg[g.id] &&
+          [
+            [g.h, g.a],
+            [g.a, g.h],
+          ].some(function (q) {
+            return (
+              ude(q[0]) &&
+              by[q[1]].some(function (o) {
+                return o.id !== g.id && !spoeg[o.id] && I(o) !== I(g) && Math.abs(o.t - g.t) <= 900;
+              })
+            );
+          })
+        );
+      });
+      kommende.forEach(function (g) {
+        spoeg[g.id] = 1;
+      });
+      return liste.filter(function (g) {
+        return !spoeg[g.id];
+      });
     }
     // En finale/bronzekamp er begge spilleres foerste kamp efter puljen. Ellers er det en ny pulje.
     function foerstEfter(liste, t5, n) {
@@ -528,7 +594,11 @@
         ev.forEach(function (e) {
           kendt[e.id] = e;
         });
-        facit(ev, k, fra / 1e3, til / 1e3).forEach(function (s) {
+        // dagen er forbi: kampe, der aldrig gik i gang, blev ikke spillet
+        var spillet = ev.filter(function (e) {
+          return e.st !== "notstarted";
+        });
+        facit(spillet, k, fra / 1e3, til / 1e3).forEach(function (s) {
           // TT Elite ② blev foerst meldt fra den dag, 9.5.0 blev installeret
           if (s.type === "EK" && s.e.t * 1e3 < LS_get("ttEkStart", 0) + 6e5) return;
           F[s.e.id + s.type] = s;
@@ -851,7 +921,7 @@
     }
 
     var e = "tt-scanner-panel",
-      t = "9.8.0",
+      t = "9.9.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer && clearInterval(window.__ttScanTimer), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -1026,7 +1096,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.8.0)",
+          "TT-scanner kører (v9.9.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -1117,6 +1187,83 @@
         ],
       ];
     }
+    // ---------- 9.9: ✅/❌ paa spilbeskeden, naar kampen er slut ----------
+    // ttBesk: { "<besked-id>": { t: beskedens tekst, at } } for beskeder, der mangler et resultat
+    function beskedHusk(txt, mid) {
+      if (!mid || !laesBesked(txt) || txt.indexOf("🏁") >= 0) return;
+      var S = LS_get("ttBesk", {});
+      S[mid] = { t: txt, at: (S[mid] && S[mid].at) || Date.now() };
+      LS_set("ttBesk", S);
+    }
+    function beskedGlem(mid) {
+      var S = LS_get("ttBesk", {});
+      delete S[mid];
+      LS_set("ttBesk", S);
+    }
+    var retter = false;
+    function resultater(ligaer) {
+      var c = g(),
+        S = LS_get("ttBesk", {}),
+        kamp = {};
+      if (!c || retter) return;
+      ligaer.forEach(function (l) {
+        l.forEach(function (e) {
+          kamp[e.id] = e;
+        });
+      });
+      var klar = [];
+      Object.keys(S).forEach(function (mid) {
+        if (Date.now() - S[mid].at > 1296e5) return beskedGlem(mid); // aldrig afgjort paa Sofascore
+        var m = laesBesked(S[mid].t),
+          e = m && kamp[parseInt(m.k, 10)];
+        if (!e || !B(e) || null == e.hc || null == e.ac || (m.pick !== e.hn && m.pick !== e.an)) return;
+        var hjemme = m.pick === e.hn,
+          vandt = (1 === e.w) === hjemme,
+          saet = hjemme ? e.hc - e.ac : e.ac - e.hc,
+          hele = Math.max(e.hc, e.ac) >= 3, // opgivet kamp: −1,5 afhaenger af bookmakerens regler
+          hak = function (ok) {
+            return ok ? " ✅" : " ❌";
+          },
+          txt = S[mid].t
+            .split("\n")
+            .map(function (l) {
+              if (l.indexOf("👉 ") !== 0) return l;
+              if (l.indexOf("−1,5 sæt") > 0) return hele ? l + hak(saet >= 2) : l;
+              return l + hak(vandt);
+            })
+            .join("\n")
+            .replace(/\n(https:\S+#id:)/, "\n🏁 Slut: " + e.hc + "-" + e.ac + "\n$1");
+        klar.push({
+          mid: mid,
+          m: m,
+          txt: txt,
+          felter: { res: vandt ? 1 : 0, resHcp: m.harHcp && hele ? (saet >= 2 ? 1 : 0) : null, slut: e.hc + "-" + e.ac },
+        });
+      });
+      if (!klar.length) return;
+      retter = true;
+      klar
+        .slice(0, 10)
+        .reduce(function (foer, x) {
+          return foer.then(function () {
+            var r = svarOpdater(x.m, x.felter);
+            return tg("editMessageText", {
+              chat_id: String(c.chat),
+              message_id: String(x.mid),
+              text: x.txt,
+              disable_web_page_preview: "true",
+              reply_markup: JSON.stringify({ inline_keyboard: tastatur(x.m, r) }),
+            }).then(function (r) {
+              // 400: beskeden er slettet eller har allerede haket. Alt andet proeves igen ved naeste scanning.
+              if (r && (r.ok || r.error_code === 400)) beskedGlem(x.mid);
+            });
+          });
+        }, Promise.resolve())
+        .catch(function () {})
+        .then(function () {
+          retter = false;
+        });
+    }
     function tg(metode, felter) {
       var c = g();
       return fetch("https://api.telegram.org/bot" + c.token + "/" + metode, { method: "POST", body: new URLSearchParams(felter) }).then(function (r) {
@@ -1147,6 +1294,7 @@
         // knapper kan vaere trykket paa en besked, den anden computer sendte: udfyld det, tastaturet allerede viser
         if (d.slice(0, 2) === "g-") ny.svar = "nej";
         if (d.slice(0, 2) === "h-" || d === "same" || d === "skriv") ny.svar = "ja";
+        beskedHusk(q.message.text, q.message.message_id); // ogsaa beskeder fra foer 9.9 eller fra den anden computer
         r = svarOpdater(m, ny);
         if (d === "skriv")
           svar =
@@ -1180,6 +1328,7 @@
           ny.fikHcp = tal[1];
         }
       }
+      beskedHusk(msg.reply_to_message.text, msg.reply_to_message.message_id);
       return visTastatur(msg.reply_to_message, m, svarOpdater(m, ny));
     }
     // Lytter hele tiden efter tryk. Kun den fane, der scanner, koerer dette.
@@ -1239,6 +1388,7 @@
           (function proev(nr) {
             k(n, e, t, stille, knapper)
               .then(function (r) {
+                if (r && r.ok && knapper) beskedHusk(e + "\n" + t, r.result && r.result.message_id);
                 // 429/5xx er midlertidigt. Andre afvisninger, fx forkert token, hjaelper det ikke at gentage.
                 if (r && !r.ok && (r.error_code === 429 || r.error_code >= 500)) throw r;
               })
@@ -1881,6 +2031,7 @@
             (document.getElementById("tts-time").textContent = "opdaterer..."),
             Promise.all([D(15005), D(19041), D(15004), D(19039)])
               .then(function (e) {
+                e = e.map(udenSpoegelser);
                 LIG = e;
                 var q = classify(e),
                   d = q.d,
@@ -2103,6 +2254,7 @@
                       })));
                   PAUSE = 0;
                   hjerteslag(t);
+                  resultater(LIG);
                   return sendMulige(LIG).then(function () {
                     kontrol();
                   });
