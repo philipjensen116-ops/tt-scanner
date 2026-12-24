@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.13.0
+// @version      9.13.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -1859,7 +1859,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.13.0",
+      t = "9.13.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2057,7 +2057,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.13.0)",
+          "TT-scanner kører (v9.13.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2272,8 +2272,8 @@
         if (!e || e.st !== "notstarted") return;
         var om = e.t - nu / 1e3;
         if (om > PAAMIND || om < 15 || nu - S[mid].at < 9e4) return; // er spillet lige meldt, er det paamindelse nok
-        // taget, eller fravalgt af en grund, prisen ikke kan aendre
-        if (r.svar === "ja" || r.grund === "n" || r.grund === "a") return;
+        // taget, eller for sent. Alle andre svar faar paamindelsen, ogsaa "Andet" (Philip 24/12 2026)
+        if (r.svar === "ja" || r.grund === "n") return;
         var f = friske[m.k + "|" + m.navn];
         if (f && regelPause(f.type)) return;
         j(
