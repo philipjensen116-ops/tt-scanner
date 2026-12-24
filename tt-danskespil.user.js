@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.0.0
-// @description  Læser kampvinder-odds på Danske Spils åbne bordtennisside (uden login) og giver dem til TT-scanneren.
+// @version      1.1.0
+// @description  Læser kampvinder-odds på Danske Spils bordtennisside (uden login) og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -12,22 +12,43 @@
 // @downloadURL  https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-danskespil.user.js
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @grant        GM_addValueChangeListener
+// @grant        GM_openInTab
 // ==/UserScript==
-// Læser kun det, siden selv viser i en fane, der er åben på bordtennis. Klikker ikke, kalder ikke Danske Spils
-// interne adresser og spiller aldrig. Er der logget ind i fanen, læses der ikke.
+// Når scanneren har et spil i Liga Pro eller TT Elite, åbnes den almindelige bordtennisside i en baggrundsfane, læses
+// og lukkes igen. Læser kun det, siden selv viser. Klikker ikke, kalder ikke Danske Spils interne adresser og spiller
+// aldrig. Er der logget ind i browseren, læses der ikke.
 (function () {
   var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE" };
 
   // På Sofascore: læg de seneste odds, hvor scanneren kan læse dem
   if (location.hostname === "www.sofascore.com") {
-    var flyt = function () {
-      try {
-        var v = GM_getValue("odds", null);
-        if (v) localStorage.setItem("ttDS", JSON.stringify(v));
-      } catch (e) {}
-    };
+    var fane = null,
+      luk = function () {
+        try {
+          if (fane && !fane.closed) fane.close();
+        } catch (e) {}
+        fane = null;
+      },
+      flyt = function () {
+        try {
+          var v = GM_getValue("odds", null);
+          if (v) localStorage.setItem("ttDS", JSON.stringify(v));
+        } catch (e) {}
+      };
     flyt();
-    setInterval(flyt, 2e4);
+    GM_addValueChangeListener("odds", function () {
+      flyt();
+      luk();
+      document.dispatchEvent(new Event("ttDSklar"));
+    });
+    // Scanneren beder om friske odds. Kun den fane, scriptet selv har åbnet, bliver lukket igen
+    document.addEventListener("ttDShent", function () {
+      if (fane && !fane.closed) return;
+      fane = GM_openInTab("https://danskespil.dk/oddset/sport/820/bordtennis/matches", { active: false });
+      setTimeout(luk, 25e3);
+    });
+    document.documentElement.dataset.ttds = "1"; // så scanneren ved, at der er nogen at spørge
     return;
   }
 
@@ -113,6 +134,14 @@
     if (kampe.length) GM_setValue("odds", { at: aendret, kampe: kampe });
     if (Date.now() - aendret > 6e5) location.reload();
   }
-  setTimeout(runde, 5e3);
+  // Lige efter indlæsning: læs, så snart rækkerne er der og antallet er det samme to gange i træk
+  var forsoeg = 0,
+    antal = 0;
+  (function hurtig() {
+    var n = /^\/oddset\/sport\/820\b/.test(location.pathname) ? laes().length : 0;
+    if ((n && n === antal) || ++forsoeg >= 15) return runde();
+    antal = n;
+    setTimeout(hurtig, 1e3);
+  })();
   setInterval(runde, 3e4);
 })();

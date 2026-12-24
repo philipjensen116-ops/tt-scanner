@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.14.0
+// @version      9.15.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -1863,7 +1863,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.14.0",
+      t = "9.15.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2061,7 +2061,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.14.0)",
+          "TT-scanner kører (v9.15.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -3063,6 +3063,29 @@
       });
       return fund.length === 1 ? fund[0] : null; // hellere ingen odds end en forkert kamps
     }
+    // Er der et nyt spil (eller snart en paamindelse) i de to ligaer, bedes tt-danskespil.user.js om friske odds, og
+    // beskeden venter paa dem, dog hoejst 20 sek. Uden det script, eller hvis siden ikke svarer, sendes den som foer.
+    var dsSpurgt = 0;
+    function dsHent(L) {
+      var D = LS_get("ttDS", null),
+        svar = LS_get("ttSvar", {}),
+        nu = Date.now();
+      if (document.documentElement.dataset.ttds !== "1" || nu - dsSpurgt < 5e4 || (D && nu - D.at < 9e4)) return Promise.resolve();
+      var brug = L.some(function (s) {
+        if (!DSLIGA[s.type] || "notstarted" !== s.e.st || !vises(s) || regelPause(s.type)) return false;
+        if (!sendt("ny|" + s.e.id + "|" + s.type)) return true;
+        var om = s.e.t - nu / 1e3,
+          r = svar[s.e.id] || {};
+        return om > PAAMIND - 15 && om <= PAAMIND + 75 && r.svar !== "ja" && r.grund !== "n";
+      });
+      if (!brug) return Promise.resolve();
+      dsSpurgt = nu;
+      return new Promise(function (ok) {
+        document.addEventListener("ttDSklar", ok, { once: true });
+        setTimeout(ok, 2e4);
+        document.dispatchEvent(new Event("ttDShent"));
+      });
+    }
     // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder @ 1.55 (3u)" og "Min. odds: 1.50 (3u)"
     function trappe(t, s) {
       var n = m[t],
@@ -3144,7 +3167,11 @@
                       e.o = t;
                     });
                   });
-                return Promise.all(S).then(function () {
+                return Promise.all(S)
+                  .then(function () {
+                    return dsHent(d.concat(b, p, c, f));
+                  })
+                  .then(function () {
                   // de skjulte regler gemmes, men er hverken i panelet eller i beskederne
                   try {
                     c.concat(f).forEach(function (s) {
