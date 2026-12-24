@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.1.0
+// @version      1.2.0
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside (uden login) og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://www.sofascore.com/*
@@ -110,6 +110,7 @@
           return +efter[i].replace(",", ".");
         }),
         t: Math.round(Date.now() / 1e3) + om,
+        u: new URL(a.getAttribute("href"), location.origin).pathname,
       });
     });
     return ud;

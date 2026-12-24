@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.16.0
+// @version      9.17.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2018,7 +2018,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.16.0",
+      t = "9.17.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2216,7 +2216,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.16.0)",
+          "TT-scanner kører (v9.17.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2238,11 +2238,22 @@
       }
     }
     function k(e, t, n, stille, knapper) {
-      var i = new URLSearchParams({ chat_id: String(e.chat), text: t + "\n" + n, disable_web_page_preview: "true" });
+      var txt = t + "\n" + n,
+        link = dsLink(txt),
+        i = new URLSearchParams({ chat_id: String(e.chat), text: txt, disable_web_page_preview: "true" }),
+        send = function () {
+          return fetch("https://api.telegram.org/bot" + e.token + "/sendMessage", { method: "POST", body: i }).then(function (e) {
+            return e.json();
+          });
+        };
+      if (link !== "[]") i.set("entities", link);
       if (stille) i.set("disable_notification", "true");
       if (knapper) i.set("reply_markup", JSON.stringify({ inline_keyboard: knapper }));
-      return fetch("https://api.telegram.org/bot" + e.token + "/sendMessage", { method: "POST", body: i }).then(function (e) {
-        return e.json();
+      return send().then(function (r) {
+        // beskeden er vigtigere end linket: afviser Telegram den, sendes den igen uden
+        if (r.ok || r.error_code !== 400 || !i.has("entities")) return r;
+        i.delete("entities");
+        return send();
       });
     }
     // ---------- 9.8: 👍/👎 paa spilbeskederne ----------
@@ -2284,19 +2295,23 @@
     }
     // Almindelige links til bookmakernes bordtennissider. Scanneren henter dem aldrig selv: Marathonbet og bet365
     // forbyder automatisk aflaesning, saa dem aabner brugeren selv.
-    function sider(navn) {
-      var L = [
-        { text: "Marathonbet ↗", url: "https://www.marathonbet.dk/da/betting/Table+Tennis" },
-        { text: "bet365 ↗", url: "https://www.bet365.dk/#/AS/B92/" },
-      ];
-      if (/^(Liga Pro|TT Elite)/.test(navn)) L.push({ text: "Danske Spil ↗", url: "https://danskespil.dk/oddset/sport/820/bordtennis/matches" });
-      return L;
+    var SIDER = [
+      { text: "Marathonbet ↗", url: "https://www.marathonbet.dk/da/betting/Table+Tennis" },
+      { text: "bet365 ↗", url: "https://www.bet365.dk/#/AS/B92/" },
+    ];
+    // Linjen med odds fra Danske Spil linker til selve kampen. Teksten er uaendret, saa laesBesked virker som foer.
+    // Telegram taeller offset og length i UTF-16, ligesom JavaScript.
+    function dsLink(txt) {
+      var id = /#id:(\d+)/.exec(txt),
+        l = /🇩🇰 Danske Spil: \d+\.\d+/.exec(txt),
+        u = id && LS_get("ttDSlink", {})[id[1]];
+      return l && u ? JSON.stringify([{ type: "text_link", offset: l.index, length: l[0].length, url: "https://danskespil.dk" + u[0] }]) : "[]";
     }
     function tastatur(m, r) {
       var kn = function (tekst, d) {
         return { text: tekst, callback_data: "s|" + d };
       };
-      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")], sider(m.navn)];
+      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")], SIDER];
       if (r.svar === "nej")
         return r.grund
           ? [[kn("👎 " + GRUND[r.grund] + (r.fik ? " (" + r.fik.toFixed(2) + ")" : "") + " · ret", "ret")]]
@@ -2385,6 +2400,7 @@
               chat_id: String(c.chat),
               message_id: String(x.mid),
               text: x.txt,
+              entities: dsLink(x.txt),
               disable_web_page_preview: "true",
               reply_markup: JSON.stringify({ inline_keyboard: tastatur(x.m, r) }),
             }).then(function (r) {
@@ -3192,8 +3208,18 @@
           : trinTekst(n.trin) + saetTekst(n);
     }
     // ---------- 9.14: odds hos Danske Spil (Liga Pro og TT Elite) ----------
-    // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t }] }, skrevet af tt-danskespil.user.js
+    // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t, u: kampens side }] }, skrevet af tt-danskespil.user.js
     var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", E32: "TE", E31: "TE", EK: "TE" };
+    // ttDSlink: { "<kamp-id>": [kampens side hos Danske Spil, tidspunkt] }, til linket paa oddslinjen
+    function dsLinkGem(id, u) {
+      if (!/^\/oddset\/sports\/event\/\d+\/[\w\/.%-]*$/.test(u || "")) return;
+      var L = LS_get("ttDSlink", {});
+      Object.keys(L).forEach(function (n) {
+        if (Date.now() - L[n][1] > 1296e5) delete L[n];
+      });
+      L[id] = [u, Date.now()];
+      LS_set("ttDSlink", L);
+    }
     function danskeSpil(s) {
       var D = LS_get("ttDS", null),
         l = DSLIGA[s.type];
@@ -3202,15 +3228,16 @@
         loest = 0,
         find = function (k) {
           if (k.l !== l || Math.abs(k.t - s.e.t) > 1200) return;
-          if (sammeNavn(s.e.hn, k.h, loest) && sammeNavn(s.e.an, k.a, loest)) fund.push(k.o[s.pickHome ? 0 : 1]);
-          else if (sammeNavn(s.e.hn, k.a, loest) && sammeNavn(s.e.an, k.h, loest)) fund.push(k.o[s.pickHome ? 1 : 0]);
+          if (sammeNavn(s.e.hn, k.h, loest) && sammeNavn(s.e.an, k.a, loest)) fund.push([k.o[s.pickHome ? 0 : 1], k.u]);
+          else if (sammeNavn(s.e.hn, k.a, loest) && sammeNavn(s.e.an, k.h, loest)) fund.push([k.o[s.pickHome ? 1 : 0], k.u]);
         };
       D.kampe.forEach(find);
       if (!fund.length) {
         loest = 1; // foerst nu maa der vaere en slaafejl i navnet
         D.kampe.forEach(find);
       }
-      return fund.length === 1 ? fund[0] : null; // hellere ingen odds end en forkert kamps
+      if (fund.length === 1) dsLinkGem(s.e.id, fund[0][1]);
+      return fund.length === 1 ? fund[0][0] : null; // hellere ingen odds end en forkert kamps
     }
     // Er der et nyt spil (eller snart en paamindelse) i de to ligaer, bedes tt-danskespil.user.js om friske odds, og
     // beskeden venter paa dem, dog hoejst 20 sek. Uden det script, eller hvis siden ikke svarer, sendes den som foer.
