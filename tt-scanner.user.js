@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.12.0
+// @version      9.13.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -1859,7 +1859,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.12.0",
+      t = "9.13.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2057,7 +2057,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.12.0)",
+          "TT-scanner kører (v9.13.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2239,6 +2239,51 @@
         reply_markup: JSON.stringify({ inline_keyboard: tastatur(m, r) }),
       }).catch(function () {});
     }
+    // Spillet kan staa i to beskeder (den foerste og paamindelsen). Begge skal vise samme svar.
+    function visAlle(msg, m, r) {
+      var S = LS_get("ttBesk", {});
+      Object.keys(S).forEach(function (mid) {
+        var x = String(mid) !== String(msg.message_id) && laesBesked(S[mid].t);
+        if (x && x.k === m.k) visTastatur({ chat: msg.chat, message_id: mid }, x, r);
+      });
+      return visTastatur(msg, m, r);
+    }
+    // ---------- 9.13: paamindelse 2 min. foer kampstart om spil, der ikke er taget ----------
+    // Koeres ved hver scanning og efter hvert opslag hos Telegram (ca. hvert 25. sek.), for Chrome bremser timere i
+    // skjulte faner til en gang i minuttet. Bruger det seneste starttidspunkt fra Sofascore, saa udskudte kampe rammer rigtigt.
+    var PAAMIND = 150, // sekunder foer start
+      friske = {}; // "<kamp-id>|<regelnavn>": { type, tekst } fra seneste scanning, med de nyeste odds
+    function paamind() {
+      var S = LS_get("ttBesk", {}),
+        svar = LS_get("ttSvar", {}),
+        nu = Date.now(),
+        kamp = {};
+      if (!LIG || !g()) return;
+      LIG.forEach(function (l) {
+        l.forEach(function (e) {
+          kamp[e.id] = e;
+        });
+      });
+      Object.keys(S).forEach(function (mid) {
+        var m = laesBesked(S[mid].t);
+        if (!m || !/^\d+$/.test(m.k) || sendt("pm|" + m.k)) return; // refill faar ingen paamindelse
+        var e = kamp[m.k],
+          r = svar[m.k] || {};
+        if (!e || e.st !== "notstarted") return;
+        var om = e.t - nu / 1e3;
+        if (om > PAAMIND || om < 15 || nu - S[mid].at < 9e4) return; // er spillet lige meldt, er det paamindelse nok
+        // taget, eller fravalgt af en grund, prisen ikke kan aendre
+        if (r.svar === "ja" || r.grund === "n" || r.grund === "a") return;
+        var f = friske[m.k + "|" + m.navn];
+        if (f && regelPause(f.type)) return;
+        j(
+          "pm|" + m.k,
+          "🏓 " + m.navn + " · kl. " + R(e.t) + " ⏰ starter om " + (om < 90 ? "1 min" : "2 min"),
+          (r.grund === "o" ? "\n📉 Odds var for lave før. Tjek prisen igen.\n" : r.grund === "l" ? "\n🔒 Var ikke åbent før. Tjek igen.\n" : "") +
+            (f ? f.tekst : S[mid].t.slice(S[mid].t.indexOf("\n") + 1)),
+        );
+      });
+    }
     // Et tryk paa en knap
     function tryk(q) {
       var m = q.message && laesBesked(q.message.text || ""),
@@ -2264,7 +2309,7 @@
               ? "Svar på beskeden med dine odds, først vinder, så −1,5. Fx: 1.72 2.30"
               : "Svar på beskeden med dine odds, fx 1.72";
         if (d === "g-o") svar = "Svar gerne på beskeden med de odds, du kunne få";
-        visTastatur(q.message, m, r);
+        visAlle(q.message, m, r);
       }
       if (String(q.data).slice(0, 2) === "p|") {
         svar = startRegel(d) ? gruppeNavn(d) + " kører igen. Vinderprocenten tælles forfra." : "Reglen var ikke på pause på denne computer.";
@@ -2300,7 +2345,7 @@
         }
       }
       beskedHusk(msg.reply_to_message.text, msg.reply_to_message.message_id);
-      return visTastatur(msg.reply_to_message, m, svarOpdater(m, ny));
+      return visAlle(msg.reply_to_message, m, svarOpdater(m, ny));
     }
     // Lytter hele tiden efter tryk. Kun den fane, der scanner, koerer dette.
     function lyt() {
@@ -2344,6 +2389,9 @@
           vent = 3e4;
         })
         .then(function () {
+          try {
+            paamind();
+          } catch (e) {}
           // uden timer naar alt er vel: Chrome bremser timere i skjulte faner til en gang i minuttet
           vent ? setTimeout(lyt, vent) : lyt();
         });
@@ -2999,6 +3047,9 @@
       return m[t].hcp && !m[t].sammen ? Math.min(k[k.length - 1][0], 1.5) : k ? k[k.length - 1][0] : 1.5;
     }
     function V() {
+      try {
+        paamind();
+      } catch (e) {}
       if (!h) {
         if (!i && window.__ttRelayWin && !window.__ttRelayWin.closed)
           try {
@@ -3208,7 +3259,7 @@
                         "</div>";
                     }),
                     (e +=
-                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline fra 1,50 mod modstandere, der taber oftere end ventet i R1, ellers 3 units fra 1,60, + 1 unit −1,5 sæt. R2 (fra 2,00): 2 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite E32: 1 unit (1,80–1,99) / 2 units (≥2,00). TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,80) og 2-2 (≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver. TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Hver nat efter kl. 3 kontrolleres gårsdagens beskeder og Sofascores data. ⏸ = reglen er sat på pause, fordi vinderprocenten er sprunget.</div>'),
+                      '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline fra 1,50 mod modstandere, der taber oftere end ventet i R1, ellers 3 units fra 1,60, + 1 unit −1,5 sæt. R2 (fra 2,00): 2 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite E32: 1 unit (1,80–1,99) / 2 units (≥2,00). TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,80) og 2-2 (≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver. TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Spil, du ikke har svaret 👍 til, meldes igen 2 min. før start. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder og Sofascores data. ⏸ = reglen er sat på pause, fordi vinderprocenten er sprunget.</div>'),
                     (document.getElementById("tt9-body").innerHTML = e));
                   var r = {
                     R1: "R1",
@@ -3235,18 +3286,18 @@
                       }
                       if (regelPause(e.type)) return; // huskes ikke som sendt: startes reglen igen, kommer aabne spil med
                       var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
-                      j(
-                        "ny|" + e.e.id + "|" + e.type,
-                        "🏓 " + r[e.type] + (e.giver ? " ★" : "") + " · kl. " + R(e.e.t),
-                        "\n" +
+                      var navn = r[e.type] + (e.giver ? " ★" : ""),
+                        tekst =
+                          "\n" +
                           e.e.hn +
                           " – " +
                           e.e.an +
                           ("notstarted" === e.e.st ? "" : "\n⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum") +
                           "\n" +
                           trappe(e.type, e) +
-                          link(e.e),
-                      );
+                          link(e.e);
+                      friske[e.e.id + "|" + navn] = { type: e.type, tekst: tekst };
+                      j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst);
                     }
                   }),
                     (document.getElementById("tt9-time").textContent =
