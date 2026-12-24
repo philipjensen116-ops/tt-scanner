@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.13.1
+// @version      9.14.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -1711,16 +1711,18 @@
           }),
           t.every(B) &&
             r.forEach(function (n) {
-              if (!(
-                ("notstarted" !== n.st && "inprogress" !== n.st) ||
-                n.t <= t[5].t ||
-                n.t > t[5].t + 10800 ||
-                n.t > h + 10800 ||
-                !foerstEfter(LISTER[2], t[5].t, n) ||
-                nyPulje(LISTER[2], n) ||
-                e.P.indexOf(n.h) < 0 ||
-                e.P.indexOf(n.a) < 0
-              )) {
+              if (
+                !(
+                  ("notstarted" !== n.st && "inprogress" !== n.st) ||
+                  n.t <= t[5].t ||
+                  n.t > t[5].t + 10800 ||
+                  n.t > h + 10800 ||
+                  !foerstEfter(LISTER[2], t[5].t, n) ||
+                  nyPulje(LISTER[2], n) ||
+                  e.P.indexOf(n.h) < 0 ||
+                  e.P.indexOf(n.a) < 0
+                )
+              ) {
                 var i = t.find(function (e) {
                   return I(e) === I(n);
                 });
@@ -1761,16 +1763,18 @@
             }),
           t.every(B) &&
             s.forEach(function (n) {
-              if (!(
-                ("notstarted" !== n.st && "inprogress" !== n.st) ||
-                n.t <= t[5].t ||
-                n.t > t[5].t + 10800 ||
-                n.t > v + 10800 ||
-                !foerstEfter(LISTER[3], t[5].t, n) ||
-                nyPulje(LISTER[3], n) ||
-                e.P.indexOf(n.h) < 0 ||
-                e.P.indexOf(n.a) < 0
-              )) {
+              if (
+                !(
+                  ("notstarted" !== n.st && "inprogress" !== n.st) ||
+                  n.t <= t[5].t ||
+                  n.t > t[5].t + 10800 ||
+                  n.t > v + 10800 ||
+                  !foerstEfter(LISTER[3], t[5].t, n) ||
+                  nyPulje(LISTER[3], n) ||
+                  e.P.indexOf(n.h) < 0 ||
+                  e.P.indexOf(n.a) < 0
+                )
+              ) {
                 var i = t.find(function (e) {
                   return I(e) === I(n);
                 });
@@ -1859,7 +1863,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.13.1",
+      t = "9.14.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -1869,7 +1873,7 @@
         if ("https://ntfy.sh" === e.origin && e.data && e.data.ttRelayReady) {
           i = !0;
           var t = document.getElementById("tt9-relay");
-          for (t && (t.innerHTML = '· ntfy: <b style="color:#34d399">aktiv</b>'); r.length;) {
+          for (t && (t.innerHTML = '· ntfy: <b style="color:#34d399">aktiv</b>'); r.length; ) {
             var n = r.shift();
             try {
               e.source.postMessage({ ttpush: 1, title: n[0], text: n[1] }, "https://ntfy.sh");
@@ -2057,7 +2061,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.13.1)",
+          "TT-scanner kører (v9.14.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2123,11 +2127,21 @@
       svarOpdater(m, {});
       return tastatur(m, {});
     }
+    // Almindelige links til bookmakernes bordtennissider. Scanneren henter dem aldrig selv: Marathonbet og bet365
+    // forbyder automatisk aflaesning, saa dem aabner brugeren selv.
+    function sider(navn) {
+      var L = [
+        { text: "Marathonbet ↗", url: "https://www.marathonbet.dk/da/betting/Table+Tennis" },
+        { text: "bet365 ↗", url: "https://www.bet365.dk/#/AS/B92/" },
+      ];
+      if (/^(Liga Pro|TT Elite)/.test(navn)) L.push({ text: "Danske Spil ↗", url: "https://danskespil.dk/oddset/sport/820/bordtennis/matches" });
+      return L;
+    }
     function tastatur(m, r) {
       var kn = function (tekst, d) {
         return { text: tekst, callback_data: "s|" + d };
       };
-      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")]];
+      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")], sider(m.navn)];
       if (r.svar === "nej")
         return r.grund
           ? [[kn("👎 " + GRUND[r.grund] + (r.fik ? " (" + r.fik.toFixed(2) + ")" : "") + " · ret", "ret")]]
@@ -3004,6 +3018,51 @@
           ? "Odds under " + mindste(t).toFixed(2) + ": spil ikke. " + trinTekst(n.trin)
           : trinTekst(n.trin) + saetTekst(n);
     }
+    // ---------- 9.14: odds hos Danske Spil (Liga Pro og TT Elite) ----------
+    // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t }] }, skrevet af tt-danskespil.user.js
+    var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", E32: "TE", E31: "TE", EK: "TE" };
+    function navneDele(n) {
+      return n
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/ł/g, "l")
+        .replace(/Ł/g, "L")
+        .toLowerCase()
+        .split(/[^a-z]+/)
+        .filter(function (x) {
+          return x && x !== "jr" && x !== "junior" && x !== "sr";
+        });
+    }
+    // Sofascore skriver "Langer D.", Danske Spil "Daniel Langer": alle ord skal passe, forbogstaver til hver sit ord
+    function sammeNavn(kort, lang) {
+      var L = navneDele(lang),
+        K = navneDele(kort).sort(function (x, y) {
+          return y.length - x.length;
+        });
+      return (
+        K.length > 1 &&
+        K.every(function (x) {
+          var i = L.findIndex(function (y) {
+            return x.length < 3 ? y.indexOf(x) === 0 : y === x;
+          });
+          if (i < 0) return false;
+          L.splice(i, 1);
+          return true;
+        })
+      );
+    }
+    function danskeSpil(s) {
+      var D = LS_get("ttDS", null),
+        l = DSLIGA[s.type];
+      if (!l || !D || !D.kampe || Date.now() - D.at > 24e4 || "notstarted" !== s.e.st) return null;
+      var fund = [];
+      D.kampe.forEach(function (k) {
+        if (k.l !== l || Math.abs(k.t - s.e.t) > 1200) return;
+        if (sammeNavn(s.e.hn, k.h) && sammeNavn(s.e.an, k.a)) fund.push(k.o[s.pickHome ? 0 : 1]);
+        else if (sammeNavn(s.e.hn, k.a) && sammeNavn(s.e.an, k.h)) fund.push(k.o[s.pickHome ? 1 : 0]);
+      });
+      return fund.length === 1 ? fund[0] : null; // hellere ingen odds end en forkert kamps
+    }
     // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder @ 1.55 (3u)" og "Min. odds: 1.50 (3u)"
     function trappe(t, s) {
       var n = m[t],
@@ -3020,6 +3079,14 @@
       trin.slice(1).forEach(function (x) {
         linjer.push("Fra " + x[0].toFixed(2) + ": " + x[1] + "u");
       });
+      var ds = danskeSpil(s);
+      if (ds) {
+        var du = 0;
+        trin.forEach(function (x) {
+          if (ds >= x[0]) du = x[1];
+        });
+        linjer.push("🇩🇰 Danske Spil: " + ds.toFixed(2) + (du ? " (" + du + "u)" : " (for lavt)"));
+      }
       if ("R1" === t) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Spilles sammen med kampvinder");
       else if (n.hcp)
         linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", (n.sammen ? "Kun sammen med kampvinder. " : "") + "Min. odds: " + n.hcp.toFixed(2));
