@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.17.0
+// @version      9.17.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -127,6 +127,63 @@
     // Sofascore opretter nogle gange samme kamp to gange, ogsaa med samme spiller under to navne og id'er (24/12 2026:
     // "Biatek A." og "Artur Bialek" gav to beskeder om eet spil). Her samles de til een spiller og een kamp.
     var ALIAS = {}; // spillerens ekstra id -> det laveste id
+    var AFLYST = {}; // liga-id -> { kamp-id: { t, h, a } }, de aflyste kampe fra Sofascores lister
+    // Navnet paa en spiller i kampen, der ser ud til at have meldt afbud: har faaet en kamp aflyst inden for de sidste
+    // 12 timer og har ikke spillet siden. Sofascore kan beholde navnet paa de naeste kampe, selv om en reserve spiller
+    // dem (25/12 2026: Kasnik stod paa kampen mod Vejvoda, men havde faaet tre kampe aflyst, og Pikous spillede).
+    function afbud(e, liste, aflyste) {
+      var nr = function (p) {
+          for (var i = 0; ALIAS[p] && i < 5; i++) p = ALIAS[p];
+          return p;
+        },
+        med = function (p) {
+          return function (g) {
+            return nr(g.h) === nr(p) || nr(g.a) === nr(p);
+          };
+        },
+        doede = function (p) {
+          return aflyste.filter(med(p)).filter(function (c) {
+            return (
+              c.t < e.t - 600 &&
+              e.t - c.t < 43200 &&
+              !liste.some(function (g) {
+                return g.id !== e.id && med(p)(g) && g.t >= c.t - 900 && g.t < e.t;
+              })
+            );
+          });
+        };
+      return [
+        [e.h, e.hn],
+        [e.a, e.an],
+      ]
+        .filter(function (q) {
+          var d = doede(q[0]);
+          if (d.length !== 1) return d.length > 1;
+          // kun een aflyst kamp: var det modstanderen, der meldte afbud og ogsaa fik andre kampe aflyst?
+          var m = nr(d[0].h) === nr(q[0]) ? d[0].a : d[0].h;
+          return aflyste.filter(med(m)).length < 2;
+        })
+        .map(function (q) {
+          return q[1];
+        });
+    }
+    function afbudLinje(e) {
+      var liste = (LIG || []).filter(function (l) {
+          return l.some(function (g) {
+            return g.id === e.id;
+          });
+        })[0],
+        aflyste = [];
+      Object.keys(AFLYST).forEach(function (l) {
+        Object.keys(AFLYST[l]).forEach(function (id) {
+          aflyste.push(AFLYST[l][id]);
+        });
+      });
+      var n = liste ? afbud(e, liste, aflyste) : [];
+      return n.length
+        ? "⚠️ " + n.join(" og ") + " har fået en tidligere kamp aflyst og er måske skiftet ud. Tjek, hvem der spiller, før du spiller.\n"
+        : "";
+    }
     function samleDubletter(liste) {
       var rigtig = function (g) {
           return g.st === "finished" || g.st === "inprogress";
@@ -2018,7 +2075,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.17.0",
+      t = "9.17.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2216,7 +2273,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.17.0)",
+          "TT-scanner kører (v9.17.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2809,13 +2866,18 @@
             t = lister.map(function (x) {
               return x.j;
             });
-            var i = {};
+            var i = {},
+              doed = (AFLYST[e] = {});
             return (
               t.forEach(function (t) {
                 ((t && t.events) || []).forEach(function (t) {
                   if (t.tournament && t.tournament.uniqueTournament && t.tournament.uniqueTournament.id === e && t.homeTeam && t.awayTeam) {
                     var n = t.status && t.status.type;
-                    if ("canceled" === n || "postponed" === n) delete i[t.id];
+                    delete doed[t.id];
+                    if ("canceled" === n || "postponed" === n) {
+                      delete i[t.id];
+                      doed[t.id] = { t: t.startTimestamp, h: t.homeTeam.id, a: t.awayTeam.id };
+                    }
                     // en faerdig kamp kan ikke blive ufaerdig igen, selv om en liste halter efter
                     if (i[t.id] && B(i[t.id]) && "finished" !== n) return;
                     "canceled" !== n &&
@@ -3565,6 +3627,7 @@
                             e.e.an +
                             ("notstarted" === e.e.st ? "" : "\n⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum") +
                             "\n" +
+                            afbudLinje(e.e) +
                             trappe(e.type, e) +
                             link(e.e);
                         friske[e.e.id + "|" + navn] = { type: e.type, tekst: tekst };
