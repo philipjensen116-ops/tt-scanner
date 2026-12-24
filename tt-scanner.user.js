@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.17.1
+// @version      9.18.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -167,19 +167,22 @@
           return q[1];
         });
     }
+    function aflysteKampe() {
+      var ud = [];
+      Object.keys(AFLYST).forEach(function (l) {
+        Object.keys(AFLYST[l]).forEach(function (id) {
+          ud.push(AFLYST[l][id]);
+        });
+      });
+      return ud;
+    }
     function afbudLinje(e) {
       var liste = (LIG || []).filter(function (l) {
           return l.some(function (g) {
             return g.id === e.id;
           });
         })[0],
-        aflyste = [];
-      Object.keys(AFLYST).forEach(function (l) {
-        Object.keys(AFLYST[l]).forEach(function (id) {
-          aflyste.push(AFLYST[l][id]);
-        });
-      });
-      var n = liste ? afbud(e, liste, aflyste) : [];
+        n = liste ? afbud(e, liste, aflysteKampe()) : [];
       return n.length
         ? "⚠️ " + n.join(" og ") + " har fået en tidligere kamp aflyst og er måske skiftet ud. Tjek, hvem der spiller, før du spiller.\n"
         : "";
@@ -1468,6 +1471,7 @@
             par = {},
             raa = tilKampe(L, UID[k]),
             hent = samleDubletter(raa);
+          if (k === 3) hent = lpRet(hent);
           L.forEach(function (e) {
             if (e.status && (e.status.type === "canceled" || e.status.type === "postponed")) aflyst[e.id] = 1;
           });
@@ -2075,7 +2079,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.17.1",
+      t = "9.18.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2273,7 +2277,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.17.1)",
+          "TT-scanner kører (v9.18.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2511,7 +2515,7 @@
       });
       Object.keys(S).forEach(function (mid) {
         var m = laesBesked(S[mid].t);
-        if (!m || !/^\d+$/.test(m.k) || sendt("pm|" + m.k)) return; // refill faar ingen paamindelse
+        if (!m || !/^\d+$/.test(m.k) || sendt("pm|" + m.k) || sendt("nej|" + m.k)) return; // refill faar ingen paamindelse
         var e = kamp[m.k],
           r = svar[m.k] || {};
         if (!e || e.st !== "notstarted") return;
@@ -3269,6 +3273,159 @@
           ? "Odds under " + mindste(t).toFixed(2) + ": spil ikke. " + trinTekst(n.trin)
           : trinTekst(n.trin) + saetTekst(n);
     }
+    // ---------- 9.18: hvem spiller faktisk? Liga Pros egen side (tt-danskespil.user.js henter den) ----------
+    // ttLP: { at, kampe: [{ t, st, h, a, hi, ai }] }, programmet for de turneringer, scanneren har spurgt om
+    // ttLPret: { "<kamp-id>": { hj: 1 hvis hjemmespilleren er skiftet, fra, id, navn, at } }
+    function lpMatch(e) {
+      var P = LS_get("ttLP", null),
+        samme = function (n, x) {
+          return sammeNavn(n, x) || sammeNavn(n, x, 1);
+        },
+        med = function (n, k) {
+          return samme(n, k.h) || samme(n, k.a);
+        };
+      if (!P || !P.kampe || Date.now() - P.at > 9e5) return null; // aeldre end et kvarter: ikke bekraeftet
+      var K = P.kampe.filter(function (k) {
+          return Math.abs(k.t - e.t) <= 1200;
+        }),
+        H = K.filter(function (k) {
+          return med(e.hn, k);
+        }),
+        A = K.filter(function (k) {
+          return med(e.an, k);
+        });
+      if (
+        K.some(function (k) {
+          return (samme(e.hn, k.h) && samme(e.an, k.a)) || (samme(e.hn, k.a) && samme(e.an, k.h));
+        })
+      )
+        return { ok: 1 };
+      // praecis een af de to spiller, og kun i een kamp: den anden er skiftet ud. Alt andet er uafklaret
+      if (H.length + A.length !== 1) return null;
+      var k = H[0] || A[0],
+        blev = H.length ? e.hn : e.an,
+        ny = samme(blev, k.h) ? { id: k.ai, navn: k.a } : { id: k.hi, navn: k.h };
+      return { hj: H.length ? 0 : 1, id: ny.id, navn: ny.navn };
+    }
+    // Retter modstanderen i Liga Pro-listen, foer reglerne regnes. Rettelsen huskes i 36 timer
+    function lpRet(liste) {
+      var R = LS_get("ttLPret", {}),
+        foer = JSON.stringify(R);
+      Object.keys(R).forEach(function (id) {
+        if (Date.now() - R[id].at > 1296e5) delete R[id];
+      });
+      var ud = liste.map(function (e) {
+        var m = e.st === "notstarted" || e.st === "inprogress" ? lpMatch(e) : null,
+          x = R[e.id];
+        if (m && m.ok) delete R[e.id];
+        else if (m) R[e.id] = x = { hj: m.hj, fra: m.hj ? e.hn : e.an, id: m.id, navn: m.navn, at: Date.now() };
+        x = R[e.id];
+        if (!x || x.fra !== (x.hj ? e.hn : e.an)) return e; // Sofascore har selv rettet navnet
+        // spillerens id og navn hos Sofascore, hvis han staar i listen. Ellers et id, der ikke kan ramme en anden
+        var kendt = {};
+        liste.forEach(function (g) {
+          if (sammeNavn(g.hn, x.navn)) kendt[g.h] = g.hn;
+          if (sammeNavn(g.an, x.navn)) kendt[g.a] = g.an;
+        });
+        var ids = Object.keys(kendt),
+          dele = x.navn.split(" "),
+          id = ids.length === 1 ? +ids[0] : -x.id,
+          navn = ids.length === 1 ? kendt[ids[0]] : dele.slice(1).join(" ") + " " + dele[0].charAt(0) + ".",
+          blev = x.hj ? e.a : e.h;
+        // Sofascore har allerede oprettet den rigtige kamp ved siden af
+        if (
+          liste.some(function (g) {
+            return g.id !== e.id && Math.abs(g.t - e.t) <= 1200 && [g.h, g.a].indexOf(id) >= 0 && [g.h, g.a].indexOf(blev) >= 0;
+          })
+        )
+          return e;
+        return Object.assign({}, e, x.hj ? { h: id, hn: navn } : { a: id, an: navn }, { skift: { fra: x.fra, til: navn } });
+      });
+      if (JSON.stringify(R) !== foer) LS_set("ttLPret", R);
+      return ud;
+    }
+    // Spoerger, naar der er et nyt spil i Liga Pro, og igen hvert 5. minut det sidste kvarter samt lige foer paamindelsen.
+    // Ogsaa naar en spiller med afbud staar til en kamp den naeste time: reserven kan give et spil, Sofascore ikke viser
+    var lpSpurgt = 0;
+    function lpHent(ligaer) {
+      var nu = Date.now(),
+        P = LS_get("ttLP", null),
+        alder = P ? nu - P.at : 1 / 0;
+      if (document.documentElement.dataset.ttlp !== "1" || nu - lpSpurgt < 5e4) return Promise.resolve();
+      var q = classify(ligaer),
+        L = {};
+      q.c.concat(q.f).forEach(function (s) {
+        if (DSLIGA[s.type] !== "LP" || s.e.st !== "notstarted" || !vises(s) || regelPause(s.type)) return;
+        var om = s.e.t - nu / 1e3;
+        if (!sendt("ny|" + s.e.id + "|" + s.type) || (om < 900 && alder > 3e5) || (om > PAAMIND - 15 && om <= PAAMIND + 75)) L[s.e.id] = s.e;
+      });
+      if (alder > 6e5)
+        ligaer[3].forEach(function (e) {
+          var om = e.t - nu / 1e3;
+          if (e.st === "notstarted" && om > 0 && om < 3600 && !e.skift && afbud(e, ligaer[3], aflysteKampe()).length) L[e.id] = e;
+        });
+      var ids = Object.keys(L);
+      if (!ids.length) return Promise.resolve();
+      lpSpurgt = nu;
+      LS_set(
+        "ttLPsp",
+        ids.map(function (id) {
+          return { t: L[id].t, n: [L[id].hn, L[id].an] };
+        }),
+      );
+      return new Promise(function (ok) {
+        document.addEventListener("ttLPklar", ok, { once: true });
+        setTimeout(ok, 2e4);
+        document.dispatchEvent(new Event("ttLPhent"));
+      });
+    }
+    // Linjen i beskeden om modstanderen
+    function modstander(s) {
+      if (DSLIGA[s.type] !== "LP") return afbudLinje(s.e);
+      if (s.e.skift) return "🔁 " + s.e.skift.til + " spiller i stedet for " + s.e.skift.fra + " · reglen holder stadig\n";
+      var m = lpMatch(s.e);
+      return m && m.ok ? "✅ Modstander tjekket hos Liga Pro\n" : "⚠️ Modstanderen kunne ikke bekræftes hos Liga Pro\n" + afbudLinje(s.e);
+    }
+    // Skifter modstanderen, efter beskeden er sendt, kommer der en ny dom. "iDag" er spillene fra denne scanning
+    function modstanderSkift(iDag) {
+      var S = LS_get("ttBesk", {}),
+        kamp = {};
+      LIG.forEach(function (l) {
+        l.forEach(function (e) {
+          if (e.st === "notstarted") kamp[e.id] = e;
+        });
+      });
+      Object.keys(S).forEach(function (mid) {
+        var m = laesBesked(S[mid].t),
+          e = m && kamp[m.k],
+          par = /\n(.+) – (.+)\n/.exec(S[mid].t);
+        if (!e || !par || iDag.pause[m.k]) return;
+        // den, der er skiftet ud: staar i beskeden, men ikke i kampen nu
+        var ens = function (x, y) {
+            return x === y || sammeNavn(x, y, 1) || sammeNavn(y, x, 1);
+          },
+          nu = [e.hn, e.an],
+          vaek = [par[1], par[2]].filter(function (x) {
+            return !ens(x, nu[0]) && !ens(x, nu[1]);
+          }),
+          ny = nu.filter(function (x) {
+            return !ens(x, par[1]) && !ens(x, par[2]);
+          });
+        if (vaek.length !== 1 || ny.length !== 1) return;
+        var f = iDag[m.k + "|" + m.navn],
+          n = "sk|" + m.k + "|" + ny[0];
+        if (sendt(n)) return;
+        if (f && f.pick === m.pick) j(n, "🏓 " + m.navn + " · kl. " + R(e.t) + " 🔁 ny modstander", f.tekst);
+        else {
+          husk("nej|" + m.k);
+          j(
+            n,
+            "🏓 " + m.navn + " · kl. " + R(e.t),
+            "\n❌ Spil ikke " + m.pick + "\n" + ny[0] + " spiller i stedet for " + vaek[0] + ", og så passer reglen ikke længere.",
+          );
+        }
+      });
+    }
     // ---------- 9.14: odds hos Danske Spil (Liga Pro og TT Elite) ----------
     // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t, u: kampens side }] }, skrevet af tt-danskespil.user.js
     var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", E32: "TE", E31: "TE", EK: "TE" };
@@ -3391,7 +3548,13 @@
             (document.getElementById("tt9-time").textContent = "opdaterer..."),
             Promise.all([D(15005), D(19041), D(15004), D(19039)])
               .then(function (e) {
-                e = e.map(samleDubletter).map(udenSpoegelser);
+                var raa = e.map(samleDubletter),
+                  klar = function () {
+                    return [raa[0], raa[1], raa[2], lpRet(raa[3])].map(udenSpoegelser);
+                  };
+                return lpHent(klar()).then(klar);
+              })
+              .then(function (e) {
                 LIG = e;
                 var q = classify(e),
                   d = q.d,
@@ -3402,7 +3565,7 @@
                   b = q.b,
                   S = d.concat(b, p, c, f).map(function (e) {
                     return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
-                      e.o = t;
+                      e.o = e.e.skift ? null : t; // Sofascores odds hoerer til den gamle modstander
                     });
                   });
                 return Promise.all(S)
@@ -3608,6 +3771,7 @@
                       LR30: "Liga Pro Ⓓ",
                       LH: "Liga Pro Ⓔ",
                     };
+                    var iDag = { pause: {} };
                     (d.concat(b, p, c, f).forEach(function (e) {
                       if (r[e.type] && ("notstarted" === e.e.st || ligeStartet(e))) {
                         if (alleredeMeldt(e)) return;
@@ -3617,7 +3781,8 @@
                         } catch (x) {
                           fejlet(x);
                         }
-                        if (regelPause(e.type)) return; // huskes ikke som sendt: startes reglen igen, kommer aabne spil med
+                        iDag.pause[e.e.id] = regelPause(e.type);
+                        if (iDag.pause[e.e.id]) return; // huskes ikke som sendt: startes reglen igen, kommer aabne spil med
                         var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
                         var navn = r[e.type] + (e.giver ? " ★" : ""),
                           tekst =
@@ -3627,10 +3792,10 @@
                             e.e.an +
                             ("notstarted" === e.e.st ? "" : "\n⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum") +
                             "\n" +
-                            afbudLinje(e.e) +
+                            modstander(e) +
                             trappe(e.type, e) +
                             link(e.e);
-                        friske[e.e.id + "|" + navn] = { type: e.type, tekst: tekst };
+                        friske[e.e.id + "|" + navn] = iDag[e.e.id + "|" + navn] = { type: e.type, tekst: tekst, pick: e.pick };
                         j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst);
                       }
                     }),
@@ -3645,6 +3810,11 @@
                     PAUSE = 0;
                     hjerteslag(t);
                     resultater(LIG);
+                    try {
+                      modstanderSkift(iDag);
+                    } catch (x) {
+                      fejlet(x);
+                    }
                     try {
                       gemKampe(LIG);
                     } catch (x) {
