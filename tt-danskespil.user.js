@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.7.2
+// @version      1.7.3
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets' bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -133,7 +133,7 @@
         });
         return Promise.all(
           Object.keys(ids)
-            .slice(0, 8)
+            .slice(0, 14)
             .map(function (id) {
               return lpSide("/" + id);
             }),
