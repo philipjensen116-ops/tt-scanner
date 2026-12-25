@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.7.0
+// @version      1.7.1
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets' bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -9,8 +9,7 @@
 // @exclude      https://www.sofascore.com/robots.txt
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-danskespil.user.js
-// @downloadURL  https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-danskespil.user.js
+// @downloadURL  none
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener

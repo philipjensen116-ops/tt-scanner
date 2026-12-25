@@ -1,14 +1,13 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.24.0
+// @version      9.24.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-scanner.user.js
-// @downloadURL  https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-scanner.user.js
+// @downloadURL  none
 // @grant        none
 // ==/UserScript==
 (function () {
@@ -2093,7 +2092,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.24.0",
+      t = "9.24.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2307,7 +2306,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.24.0)",
+          "TT-scanner kører (v9.24.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
