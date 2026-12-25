@@ -3534,7 +3534,7 @@
         document.dispatchEvent(new Event(b.hent));
       });
     }
-    // En linje for hver bookmaker med units efter trappen. ⭐ er den bedste pris
+    // En linje for hver bookmaker med units efter trappen. ⭐ er den bedste pris, hvis den er over reglens minimum
     function bogLinjer(s, trin) {
       var L = [
           ["🇩🇰 Danske Spil: ", bogOdds(BOG.ds, s)],
@@ -3545,7 +3545,7 @@
         top = L.length > 1 && L[0][1] !== L[1][1] ? Math.max(L[0][1], L[1][1]) : 0;
       return L.map(function (x) {
         var u = unitsVed(x[1], trin);
-        return x[0] + x[1].toFixed(2) + (u ? " (" + u + "u)" : " (for lavt)") + (x[1] === top ? " ⭐" : "");
+        return x[0] + x[1].toFixed(2) + (u ? " (" + u + "u)" : " (for lavt)") + (u && x[1] === top ? " ⭐" : "");
       });
     }
     // Priserne gemmes med spillet, saa bookmakerne kan sammenlignes bagefter
