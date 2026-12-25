@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.21.0
+// @version      9.22.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2090,7 +2090,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.21.0",
+      t = "9.22.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2304,7 +2304,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.21.0)",
+          "TT-scanner kører (v9.22.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2381,10 +2381,11 @@
       svarOpdater(m, {});
       return tastatur(m, {});
     }
-    // Almindelige links til bookmakernes bordtennissider. Marathonbet forbyder automatisk aflaesning, saa den hentes
-    // aldrig: den aabner brugeren selv.
+    // Almindelige links til bookmakernes bordtennissider. Marathonbet og bet365 forbyder automatisk aflaesning i deres vilkaar,
+    // saa de hentes aldrig: dem aabner brugeren selv.
     var SIDER = [
       { text: "Marathonbet ↗", url: "https://www.marathonbet.dk/da/betting/Table+Tennis" },
+      { text: "bet365 ↗", url: "https://www.bet365.dk/#/AS/B92/" },
       { text: "Merkur ↗", url: "https://www.merkurbets.dk/sports" },
     ];
     // Linjen med odds fra Danske Spil linker til selve kampen. Teksten er uaendret, saa laesBesked virker som foer.
@@ -3467,28 +3468,26 @@
       L[id] = [u, Date.now()];
       LS_set("ttDSlink", L);
     }
-    // bet365 har alle fire ligaer: { at, inde: 1 hvis browseren er logget ind (saa laeses der ikke), kampe som i ttDS }
-    var B3LIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE" }, DSLIGA),
+    var ALLELIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE" }, DSLIGA),
       BOG = {
         ds: { liga: DSLIGA, gemt: "ttDS", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
-        b3: { liga: B3LIGA, gemt: "ttB3", flag: "ttb3", hent: "ttB3hent", klar: "ttB3klar", spurgt: 0 },
       },
       MB = { cze: /LP|TC/, pol: /TE/, int: /SE/ }; // Merkur Bets har en side pr. land
     Object.keys(MB).forEach(function (land) {
       var liga = {};
-      Object.keys(B3LIGA).forEach(function (t) {
-        if (MB[land].test(B3LIGA[t])) liga[t] = B3LIGA[t];
+      Object.keys(ALLELIGA).forEach(function (t) {
+        if (MB[land].test(ALLELIGA[t])) liga[t] = ALLELIGA[t];
       });
       BOG["mb" + land] = { liga: liga, gemt: "ttMB" + land, flag: "ttmb", hent: "ttMBhent" + land, klar: "ttMBklar" + land, spurgt: 0 };
     });
-    function bogOdds(b, s, begge) {
+    function bogOdds(b, s) {
       var D = LS_get(b.gemt, null),
         l = b.liga[s.type];
       if (!l || !D || !D.kampe || Date.now() - D.at > 24e4 || "notstarted" !== s.e.st) return null;
       var fund = [],
         loest = 0,
         par = function (k, i) {
-          return [k.o[i], k.u, [k.o[i], k.o[1 - i]]];
+          return [k.o[i], k.u];
         },
         find = function (k) {
           if (k.l !== l || Math.abs(k.t - s.e.t) > 1200) return;
@@ -3501,21 +3500,10 @@
         D.kampe.forEach(find);
       }
       if (fund.length === 1 && fund[0][1]) dsLinkGem(s.e.id, fund[0][1]);
-      if (fund.length === 1 && begge) return fund[0][2];
       return fund.length === 1 ? fund[0][0] : null; // hellere ingen odds end en forkert kamps
     }
     function merkur(s) {
       return bogOdds(BOG.mbcze, s) || bogOdds(BOG.mbpol, s) || bogOdds(BOG.mbint, s);
-    }
-    // Philip 25/12 2026: bet365 er markedets pris. Ligger prisen et sted, Philip kan spille, langt over, saettes 1 unit mere paa
-    // kampvinder. Graensen er 5 % over bet365s pris uden deres margin (typisk 12-15 % over den viste pris). Ikke testet paa data
-    var LANGT = 1.05;
-    function plusFra(s) {
-      var o = bogOdds(BOG.b3, s, true);
-      if (!o) return null;
-      // i Liga Pro skal modstanderen vaere bekraeftet, ellers kan de to priser gaelde hver sin kamp
-      if (DSLIGA[s.type] === "LP" && !s.e.skift && !(lpMatch(s.e) || {}).ok) return null;
-      return Math.ceil(o[0] * (1 / o[0] + 1 / o[1]) * LANGT * 100 - 1e-6) / 100;
     }
     function unitsVed(pris, trin) {
       var u = 0;
@@ -3523,11 +3511,6 @@
         if (pris >= y[0]) u = y[1];
       });
       return u;
-    }
-    // 1, naar prisen er langt over bet365s, reglens minimum er naaet, og kampen hoejst faar 5 units med −1,5 saet
-    function plus(pris, trin, graense, hcp) {
-      var u = unitsVed(pris, trin);
-      return graense && pris >= graense && u && u + 1 + (hcp ? 1 : 0) <= 5 ? 1 : 0;
     }
     // Er der et nyt spil (eller snart en paamindelse) i bogens ligaer, bedes tt-danskespil.user.js om friske odds, og
     // beskeden venter paa dem, dog hoejst 20 sek. Uden det script, eller hvis siden ikke svarer, sendes den som foer.
@@ -3551,39 +3534,28 @@
         document.dispatchEvent(new Event(b.hent));
       });
     }
-    // En linje for hver bookmaker med units efter trappen. ⭐ er den bedste pris, Philip kan spille paa. Philip kan ikke spille hos bet365,
-    // saa den er kun til sammenligning og giver graensen for den ekstra unit, som ogsaa kan bruges hos Marathonbet
-    function bogLinjer(s, trin, hcp) {
-      var B = LS_get("ttB3", null),
-        b3 = bogOdds(BOG.b3, s),
-        fra = plusFra(s),
-        L = [
+    // En linje for hver bookmaker med units efter trappen. ⭐ er den bedste pris
+    function bogLinjer(s, trin) {
+      var L = [
           ["🇩🇰 Danske Spil: ", bogOdds(BOG.ds, s)],
           ["☀️ Merkur: ", merkur(s)],
         ].filter(function (x) {
           return x[1];
         }),
-        top = L.length > 1 && L[0][1] !== L[1][1] ? Math.max(L[0][1], L[1][1]) : 0,
-        ud = L.map(function (x) {
-          var u = unitsVed(x[1], trin),
-            p = plus(x[1], trin, fra, hcp);
-          return x[0] + x[1].toFixed(2) + (u ? " (" + (u + p) + "u" + (p ? " 📈" : "") + ")" : " (for lavt)") + (x[1] === top ? " ⭐" : "");
-        });
-      if (b3) ud.push("🟢 bet365: " + b3.toFixed(2) + " (kun til sammenligning)");
-      else if (B && B.inde && B3LIGA[s.type] && Date.now() - B.at < 24e4) ud.push("🟢 bet365: ikke læst, du er logget ind i Chrome");
-      var mindst = fra ? Math.max(fra, trin[0][0]) : 0;
-      if (mindst && plus(mindst, trin, fra, hcp)) ud.push("📈 +1u på vinder, hvis du får mindst " + mindst.toFixed(2));
-      return ud;
+        top = L.length > 1 && L[0][1] !== L[1][1] ? Math.max(L[0][1], L[1][1]) : 0;
+      return L.map(function (x) {
+        var u = unitsVed(x[1], trin);
+        return x[0] + x[1].toFixed(2) + (u ? " (" + u + "u)" : " (for lavt)") + (x[1] === top ? " ⭐" : "");
+      });
     }
-    // Gemmes med spillet, saa den ekstra unit kan maales for sig: [bet365 paa vinderen, bet365 paa modstanderen], graense, priser
+    // Priserne gemmes med spillet, saa bookmakerne kan sammenlignes bagefter
     function gemPriser(s, x) {
-      var o = bogOdds(BOG.b3, s, true),
-        ny = { b3: o, plusFra: o ? plusFra(s) : null, ds: bogOdds(BOG.ds, s), mb: merkur(s) },
-        foer = JSON.stringify([x.b3, x.plusFra, x.ds, x.mb]);
+      var ny = { ds: bogOdds(BOG.ds, s), mb: merkur(s) },
+        foer = JSON.stringify([x.ds, x.mb]);
       Object.keys(ny).forEach(function (n) {
         if (ny[n]) x[n] = ny[n];
       });
-      return JSON.stringify([x.b3, x.plusFra, x.ds, x.mb]) !== foer;
+      return JSON.stringify([x.ds, x.mb]) !== foer;
     }
     // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder @ 1.55 (3u)" og "Min. odds: 1.50 (3u)"
     function trappe(t, s) {
@@ -3601,7 +3573,7 @@
       trin.slice(1).forEach(function (x) {
         linjer.push("Fra " + x[0].toFixed(2) + ": " + x[1] + "u");
       });
-      linjer = linjer.concat(bogLinjer(s, trin, "R1" === t || n.hcp));
+      linjer = linjer.concat(bogLinjer(s, trin));
       if ("R1" === t) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Spilles sammen med kampvinder");
       else if (n.hcp)
         linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", (n.sammen ? "Kun sammen med kampvinder. " : "") + "Min. odds: " + n.hcp.toFixed(2));
