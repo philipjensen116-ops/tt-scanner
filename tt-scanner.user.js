@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.31.1
+// @version      9.32.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2188,7 +2188,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.31.1", // samme som @version
+      t = "9.32.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2696,11 +2696,21 @@
           r = svar[m.k] || {};
         if (!e || e.st !== "notstarted") return;
         var om = e.t - nu / 1e3;
-        if (om > PAAMIND || om < 15 || nu - S[mid].at < 9e4) return; // er spillet lige meldt, er det paamindelse nok
+        if (om > PAAMIND || om < 15) return;
+        // er spillet lige meldt, er det paamindelse nok
+        if (
+          Object.keys(S).some(function (n) {
+            return nu - S[n].at < 9e4 && (laesBesked(S[n].t) || {}).k === m.k;
+          })
+        )
+          return;
         // taget, eller for sent. Alle andre svar faar paamindelsen, ogsaa "Andet" (Philip 24/12 2026)
         if (r.svar === "ja" || r.grund === "n") return;
         var f = friske[m.k + "|" + m.navn];
         if (f && regelPause(f.type)) return;
+        // for lav pris: ingen paamindelse. Stiger prisen over minimum inden start, kommer den alligevel
+        var pris = (f && bedstPris(f.s)) || Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0);
+        if (pris && m.fra && pris < m.fra) return;
         j(
           "pm|" + m.k,
           "🏓 " + m.navn + " · kl. " + R(e.t) + " ⏰ starter om " + (om < 90 ? "1 min" : "2 min"),
@@ -2991,17 +3001,46 @@
     function bedstPris(s) {
       return Math.max(bogOdds(BOG.ds, s) || 0, merkur(s) || 0, bet25(s) || 0, casinohouse(s) || 0);
     }
+    // ---------- 9.32: lyd kun, naar prisen er over minimum (Philip 25/12 2026) ----------
+    // Alle de priser, vi kender, er under minimum. Kendes ingen pris, er svaret nej, og saa er der lyd som foer
+    function forLavt(s) {
+      var pris = bedstPris(s);
+      return !!pris && !unitsVed(pris, trinFor(s));
+    }
+    // Et nyt spil venter kort paa odds, saa lyden kan vaelges. Den foerste pris over minimum sender beskeden med det samme.
+    // Der ventes kun paa sider, der har givet odds det seneste doegn
+    var VENTPRIS = 8e3,
+      ventFra = {};
+    function ventPris(s, svar) {
+      var n = s.e.id + "|" + s.type,
+        pris = bedstPris(s);
+      if (s.e.st !== "notstarted" || (pris && !forLavt(s))) return false;
+      var venter = Object.keys(BOG).some(function (b) {
+        return BOG[b].venter && BOG[b].liga[s.type] && Date.now() - (LS_get(BOG[b].gemt, {}).at || 0) < 864e5;
+      });
+      if (!venter) return false;
+      if (!ventFra[n]) {
+        ventFra[n] = Date.now();
+        svar.push(
+          new Promise(function (ok) {
+            setTimeout(ok, VENTPRIS);
+          }),
+        );
+      }
+      return Date.now() - ventFra[n] < VENTPRIS - 100;
+    }
     // Har Philip endnu ikke set en pris over minimum paa et spil, der stadig kan spilles?
     function manglerPris(s) {
       var navn = regelNavn(s),
         id = String(s.e.id),
         r = LS_get("ttSvar", {})[id] || {},
         min = trinFor(s)[0][0],
+        lydloes = sendt("st|" + id + "|" + s.type), // beskeden kom uden lyd, saa en rettelse i den er ikke nok
         S = LS_get("ttBesk", {});
       if (s.e.st !== "notstarted" || !sendt("ny|" + id + "|" + s.type) || sendt("nej|" + id) || sendt("od|" + id + "|" + s.type)) return false;
       // paamindelsen har selv de nyeste odds med
-      if (r.svar === "ja" || r.grund === "n" || !vises(s) || regelPause(s.type) || s.e.t - Date.now() / 1e3 < PAAMIND + 75) return false;
-      return !Object.keys(S).some(function (mid) {
+      if (r.svar === "ja" || r.grund === "n" || !vises(s) || regelPause(s.type) || s.e.t - Date.now() / 1e3 < (lydloes ? 30 : PAAMIND + 75)) return false;
+      return lydloes || !Object.keys(S).some(function (mid) {
         var m = laesBesked(S[mid].t);
         return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0) >= min;
       });
@@ -3016,21 +3055,22 @@
             var m = laesBesked(S[mid].t);
             return m && m.k === id && m.navn === navn;
           });
-        // helt nye beskeder faar prisen ved rettelsen
+        // helt nye beskeder faar prisen ved rettelsen, medmindre de kom uden lyd
         if (
           !mine.length ||
-          mine.some(function (mid) {
-            return Date.now() - S[mid].at < 9e4;
-          })
+          (!sendt("st|" + id + "|" + s.type) &&
+            mine.some(function (mid) {
+              return Date.now() - S[mid].at < 9e4;
+            }))
         )
           return;
         if (!bedstPris(s)) return;
         var tekst = spilTekst(s, "🔄 Odds læst kl. " + R(Date.now() / 1e3) + "\n");
         if (!unitsVed(bedstPris(s), trinFor(s))) {
-          // for lavt: en stille rettelse. Kun efter "Ikke åbent" kommer der en besked, og kun een gang
+          // for lavt: en stille rettelse. Kun efter "Ikke åbent" kommer der en besked, uden lyd og kun een gang
           var r = LS_get("ttSvar", {})[id] || {};
           if (r.grund === "l" && r.uden)
-            j("lavt|" + id + "|" + s.type, "🏓 " + navn + " · kl. " + R(s.e.t) + " 💰 Odds er åbnet, men for lave", tekst);
+            j("lavt|" + id + "|" + s.type, "🏓 " + navn + " · kl. " + R(s.e.t) + " 💰 Odds er åbnet, men for lave", tekst, true);
           return void retSpil(id, navn, tekst);
         }
         j("od|" + id + "|" + s.type, "🏓 " + navn + " · kl. " + R(s.e.t) + " 💰 Nu er der odds", tekst);
@@ -4553,7 +4593,8 @@
               if (alleredeMeldt(e)) return;
               // har spilleren meldt afbud, er en reserve sandsynlig: saa ventes der paa Liga Pros svar (hoejst 20 sek.)
               if (lpVenter && DSLIGA[e.type] === "LP" && !e.e.skift && !(lpMatch(e.e) || {}).ok && afbudLinje(e.e)) return;
-              if (!sendt("ny|" + e.e.id + "|" + e.type)) logSpil(e);
+              var nyt = !sendt("ny|" + e.e.id + "|" + e.type);
+              if (nyt) logSpil(e);
               try {
                 gemSpil(e, LIG);
               } catch (x) {
@@ -4561,10 +4602,13 @@
               }
               iDag.pause[e.e.id] = regelPause(e.type);
               if (iDag.pause[e.e.id]) return; // huskes ikke som sendt: startes reglen igen, kommer aabne spil med
+              if (nyt && ventPris(e, svar)) return;
+              var stille = nyt && forLavt(e);
+              if (stille) husk("st|" + e.e.id + "|" + e.type);
               var navn = regelNavn(e),
                 tekst = spilTekst(e);
               friske[e.e.id + "|" + navn] = iDag[e.e.id + "|" + navn] = { type: e.type, tekst: tekst, pick: e.pick, s: e };
-              j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst);
+              j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst, stille);
             }
           }),
             (document.getElementById("tt9-time").textContent =
