@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.22.0
+// @version      9.23.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2090,7 +2090,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.22.0",
+      t = "9.23.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2304,7 +2304,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.22.0)",
+          "TT-scanner kører (v9.23.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2327,7 +2327,7 @@
     }
     function k(e, t, n, stille, knapper) {
       var txt = t + "\n" + n,
-        link = dsLink(txt),
+        link = entiteter(txt),
         i = new URLSearchParams({ chat_id: String(e.chat), text: txt, disable_web_page_preview: "true" }),
         send = function () {
           return fetch("https://api.telegram.org/bot" + e.token + "/sendMessage", { method: "POST", body: i }).then(function (e) {
@@ -2381,26 +2381,68 @@
       svarOpdater(m, {});
       return tastatur(m, {});
     }
-    // Almindelige links til bookmakernes bordtennissider. Marathonbet og bet365 forbyder automatisk aflaesning i deres vilkaar,
-    // saa de hentes aldrig: dem aabner brugeren selv.
-    var SIDER = [
-      { text: "Marathonbet ↗", url: "https://www.marathonbet.dk/da/betting/Table+Tennis" },
-      { text: "bet365 ↗", url: "https://www.bet365.dk/#/AS/B92/" },
-      { text: "Merkur ↗", url: "https://www.merkurbets.dk/sports" },
-    ];
-    // Linjen med odds fra Danske Spil linker til selve kampen. Teksten er uaendret, saa laesBesked virker som foer.
-    // Telegram taeller offset og length i UTF-16, ligesom JavaScript.
-    function dsLink(txt) {
+    // ---------- 9.23: links til bookmakerne ----------
+    // Danske Spil og Merkur: kampens egen side, naar den stod paa den side, vi laeste odds fra (ttDSlink og ttMBlink:
+    // { "<kamp-id>": [sti, tidspunkt] }), ellers deres bordtennisside.
+    // Marathonbet og bet365 forbyder automatisk aflaesning i deres vilkaar, saa kampens adresse slaas aldrig op. Her er kun faste
+    // adresser: "alle" er bordtennissiden, og en adresse under LP, TE, TC eller SE bruges i stedet for den liga.
+    var LIGANAVN = { LP: "Liga Pro", TE: "TT Elite", TC: "TT Cup", SE: "Setka" },
+      SIDER = {
+        mar: { navn: "Marathonbet", alle: "https://www.marathonbet.dk/da/betting/Table+Tennis", LP: "", TE: "", TC: "", SE: "" },
+        b3: { navn: "bet365", alle: "https://www.bet365.dk/#/AC/B92/C1/D50/E2/F163/", LP: "", TE: "", TC: "", SE: "" },
+      },
+      DSROD = "https://danskespil.dk",
+      MBROD = "https://www.merkurbets.dk/sports";
+    function ligaFor(navn) {
+      return /^Liga Pro/.test(navn) ? "LP" : /^TT Elite/.test(navn) ? "TE" : /^Setka/.test(navn) ? "SE" : "TC";
+    }
+    function kampSti(noegle, k) {
+      return (LS_get(noegle, {})[parseInt(k, 10)] || [])[0];
+    }
+    function sideKnapper(m) {
+      var l = ligaFor(m.navn),
+        ds = kampSti("ttDSlink", m.k),
+        mb = kampSti("ttMBlink", m.k),
+        fast = function (x) {
+          return { text: x.navn + ": " + (x[l] ? LIGANAVN[l] : "bordtennis") + " ↗", url: x[l] || x.alle };
+        },
+        egne = [
+          {
+            text: "Merkur: " + (mb ? "kampen" : "bordtennis") + " ↗",
+            url: MBROD + (mb || "/tournament-location/bordtennis/63/" + { LP: "cze/53", TE: "pol/178", TC: "cze/53", SE: "int/240" }[l] + "/alle/0"),
+          },
+        ];
+      // Danske Spil har hverken TT Cup eller Setka
+      if (ds || l === "LP" || l === "TE")
+        egne.unshift({ text: "Danske Spil: " + (ds ? "kampen" : "bordtennis") + " ↗", url: DSROD + (ds || "/oddset/sport/820/bordtennis/matches") });
+      return [egne, [fast(SIDER.mar), fast(SIDER.b3)]];
+    }
+    // Uden forbogstaver, saa det kan soeges frem: "Hejl Jr P." bliver "Hejl", "Marcel Pikous" bliver staaende
+    function soegenavn(n) {
+      return n.replace(/(\s+(\p{L}{1,2}\.|\p{L}|Jr\.?|Sr\.?))+$/u, "") || n;
+    }
+    // Spillerens navn kan kopieres med et tryk, og oddslinjerne linker til selve kampen. Teksten er uaendret, saa
+    // laesBesked virker som foer. Telegram taeller offset og length i UTF-16, ligesom JavaScript.
+    function entiteter(txt) {
       var id = /#id:(\d+)/.exec(txt),
-        l = /🇩🇰 Danske Spil: \d+\.\d+/.exec(txt),
-        u = id && LS_get("ttDSlink", {})[id[1]];
-      return l && u ? JSON.stringify([{ type: "text_link", offset: l.index, length: l[0].length, url: "https://danskespil.dk" + u[0] }]) : "[]";
+        p = /^🏓/.test(txt) && /👉 (.+?) vinder/.exec(txt),
+        ud = [];
+      if (p) ud.push({ type: "code", offset: p.index + 3, length: soegenavn(p[1]).length });
+      [
+        [/🇩🇰 Danske Spil: \d+\.\d+/, "ttDSlink", DSROD],
+        [/☀️ Merkur: \d+\.\d+/, "ttMBlink", MBROD],
+      ].forEach(function (x) {
+        var l = x[0].exec(txt),
+          u = id && kampSti(x[1], id[1]);
+        if (l && u) ud.push({ type: "text_link", offset: l.index, length: l[0].length, url: x[2] + u });
+      });
+      return JSON.stringify(ud);
     }
     function tastatur(m, r) {
       var kn = function (tekst, d) {
         return { text: tekst, callback_data: "s|" + d };
       };
-      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")], SIDER];
+      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")]].concat(sideKnapper(m));
       if (r.svar === "nej")
         return r.grund
           ? [[kn("👎 " + GRUND[r.grund] + (r.fik ? " (" + r.fik.toFixed(2) + ")" : "") + " · ret", "ret")]]
@@ -2489,7 +2531,7 @@
               chat_id: String(c.chat),
               message_id: String(x.mid),
               text: x.txt,
-              entities: dsLink(x.txt),
+              entities: entiteter(x.txt),
               disable_web_page_preview: "true",
               reply_markup: JSON.stringify({ inline_keyboard: tastatur(x.m, r) }),
             }).then(function (r) {
@@ -3458,15 +3500,16 @@
     // ---------- 9.14: odds hos Danske Spil (Liga Pro og TT Elite) ----------
     // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t, u: kampens side }] }, skrevet af tt-danskespil.user.js
     var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", E32: "TE", E31: "TE", EK: "TE" };
-    // ttDSlink: { "<kamp-id>": [kampens side hos Danske Spil, tidspunkt] }, til linket paa oddslinjen
-    function dsLinkGem(id, u) {
-      if (!/^\/oddset\/sports\/event\/\d+\/[\w\/.%-]*$/.test(u || "")) return;
-      var L = LS_get("ttDSlink", {});
+    // Kampens side, som den stod paa siden med odds
+    function linkGem(noegle, id, u) {
+      u = (noegle === "ttMBlink" ? /^\/da(\/event\/63\/[\w\/.%-]*)$/ : /^(\/oddset\/sports\/event\/\d+\/[\w\/.%-]*)$/).exec(u || "");
+      if (!u) return;
+      var L = LS_get(noegle, {});
       Object.keys(L).forEach(function (n) {
         if (Date.now() - L[n][1] > 1296e5) delete L[n];
       });
-      L[id] = [u, Date.now()];
-      LS_set("ttDSlink", L);
+      L[id] = [u[1], Date.now()];
+      LS_set(noegle, L);
     }
     var ALLELIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE" }, DSLIGA),
       BOG = {
@@ -3499,7 +3542,7 @@
         loest = 1; // foerst nu maa der vaere en slaafejl i navnet
         D.kampe.forEach(find);
       }
-      if (fund.length === 1 && fund[0][1]) dsLinkGem(s.e.id, fund[0][1]);
+      if (fund.length === 1 && fund[0][1]) linkGem(b === BOG.ds ? "ttDSlink" : "ttMBlink", s.e.id, fund[0][1]);
       return fund.length === 1 ? fund[0][0] : null; // hellere ingen odds end en forkert kamps
     }
     function merkur(s) {

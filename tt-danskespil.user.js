@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.6.0
+// @version      1.7.0
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets' bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -251,6 +251,10 @@
             : "";
   }
   function mbLaes(T, nu) {
+    var links = {}; // "navn|navn|25/12|01:30" til kampens side
+    document.querySelectorAll('a[href*="/event/63/"]').forEach(function (a) {
+      links[tekster(a).slice(0, 4).join("|")] = new URL(a.getAttribute("href"), location.origin).pathname;
+    });
     var liga = "",
       ud = [];
     T.forEach(function (x, i) {
@@ -264,7 +268,8 @@
       var aar = new Date(nu).getFullYear();
       if (new Date(aar, d[2] - 1, +d[1]) < nu - 2592e6) aar++;
       var t = new Date(aar, d[2] - 1, +d[1], +kl[1], +kl[2]).getTime();
-      if (t > nu - 6e5 && t < nu + 144e5) ud.push({ l: liga, h: T[i - 2], a: T[i - 1], o: [+T[j + 1], +T[j + 3]], t: t / 1e3 });
+      if (t > nu - 6e5 && t < nu + 144e5)
+        ud.push({ l: liga, h: T[i - 2], a: T[i - 1], o: [+T[j + 1], +T[j + 3]], t: t / 1e3, u: links[[T[i - 2], T[i - 1], x, T[i + 1]].join("|")] });
     });
     return ud;
   }
