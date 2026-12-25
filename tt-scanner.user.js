@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.26.0
+// @version      9.26.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2081,7 +2081,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.26.0",
+      t = "9.26.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2295,7 +2295,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.26.0)",
+          "TT-scanner kører (v9.26.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -3722,15 +3722,62 @@
               return S[n];
             })
             .filter(function (x) {
-              return x.t > nu && !findes(x);
+              // en meldt kamp bliver staaende, til resultatet er kommet (lpFaerdig)
+              return (x.t > nu || (nu - x.t < LPRES && lpMeldt(x.id))) && !findes(x);
             })
             .map(function (x) {
-              return { id: x.id, t: x.t, st: "notstarted", h: x.h, a: x.a, hn: x.hn, an: x.an, w: null, hc: null, ac: null, egen: 1 };
+              return {
+                id: x.id,
+                t: x.t,
+                st: x.t > nu ? "notstarted" : "inprogress",
+                h: x.h,
+                a: x.a,
+                hn: x.hn,
+                an: x.an,
+                w: null,
+                hc: null,
+                ac: null,
+                egen: 1,
+              };
             }),
         )
         .sort(function (x, y) {
           return x.t - y.t || x.id - y.id;
         });
+    }
+    // ---------- 9.26.1: resultatet fra Liga Pro ----------
+    // Sofascore afslutter ikke altid en kamp, hvor en spiller er skiftet ud (Vejvoda - Pikous 25/12 2026). For meldte spil hentes
+    // resultatet saa hos Liga Pro. Sofascores eget resultat gaar altid forud
+    var LPRES = 43200, // hvor laenge der soeges efter et resultat
+      lpResAt = 0,
+      lpAfbudAt = 0;
+    function lpHaenger(e) {
+      var gaaet = Date.now() / 1e3 - e.t;
+      return e.st !== "finished" && gaaet > (e.skift || e.egen ? 1200 : 5400) && gaaet < LPRES && lpMeldt(e.id);
+    }
+    function lpFaerdig(liste) {
+      var P = LS_get("ttLP", null),
+        samme = function (n, x) {
+          return sammeNavn(n, x) || sammeNavn(n, x, 1);
+        };
+      if (!P || !P.kampe) return liste;
+      return liste.map(function (e) {
+        if (!lpHaenger(e)) return e;
+        var K = P.kampe.filter(function (k) {
+          return (
+            k.st === 3 &&
+            Math.max(k.sh, k.sa) === 3 &&
+            k.sh !== k.sa &&
+            Math.abs(k.t - e.t) <= 1200 &&
+            ((samme(e.hn, k.h) && samme(e.an, k.a)) || (samme(e.hn, k.a) && samme(e.an, k.h)))
+          );
+        });
+        if (K.length !== 1) return e;
+        var lige = samme(e.hn, K[0].h) && samme(e.an, K[0].a),
+          h = lige ? K[0].sh : K[0].sa,
+          a = lige ? K[0].sa : K[0].sh;
+        return Object.assign({}, e, { st: "finished", hc: h, ac: a, w: h > a ? 1 : 2 });
+      });
     }
     // En spiller, der lige har spillet sin sidste kendte kamp i puljen, faar maaske een til. Een kamp pr. pulje er nok
     function lpSlut(liste) {
@@ -3780,10 +3827,19 @@
       igen.forEach(function (s) {
         if (DSLIGA[s.type] === "LP") L[s.e.id] = s.e;
       });
-      if (alder > 6e5)
+      // hver sin tid: opslagene efter en pulje maa ikke skubbe de andre
+      if (nu - lpAfbudAt > 57e4)
         ligaer[3].forEach(function (e) {
           var om = e.t - nu / 1e3;
-          if (e.st === "notstarted" && om > 0 && om < 3600 && !e.skift && afbud(e, ligaer[3], aflysteKampe()).length) L[e.id] = e;
+          if (e.st === "notstarted" && om > 0 && om < 3600 && !e.skift && afbud(e, ligaer[3], aflysteKampe()).length) {
+            L[e.id] = e;
+            lpAfbudAt = nu;
+          }
+        });
+      if (nu - lpResAt > 57e4)
+        ligaer[3].filter(lpHaenger).forEach(function (e) {
+          L[e.id] = e;
+          lpResAt = nu;
         });
       // hvert 2. minut lige efter en pulje, for de sidste kampe begynder faa minutter efter
       var slut = lpSlut(ligaer[3]);
@@ -3796,6 +3852,11 @@
     }
     // L: { "<kamp-id>": kamp }
     function lpSpoerg(L) {
+      // svaret erstatter det gamle, saa de andre aabne spil skal med. Ellers staar de som ubekraeftede
+      Object.keys(friske).forEach(function (n) {
+        var x = friske[n].s;
+        if (DSLIGA[x.type] === "LP" && x.e.st === "notstarted" && x.e.t * 1e3 > Date.now()) L[x.e.id] = x.e;
+      });
       var ids = Object.keys(L);
       lpSpurgt = Date.now();
       LS_set(
@@ -4409,7 +4470,7 @@
               .then(function (e) {
                 var raa = e.map(samleDubletter),
                   klar = function () {
-                    return [raa[0], raa[1], raa[2], lpRet(lpNye(raa[3]))].map(udenSpoegelser);
+                    return [raa[0], raa[1], raa[2], lpFaerdig(lpRet(lpNye(raa[3])))].map(udenSpoegelser);
                   };
                 // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Merkur), regnes
                 // der igen, og beskederne rettes. Sofascore spoerges ikke igen imens

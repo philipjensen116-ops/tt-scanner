@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.7.3
+// @version      1.7.4
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets' bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -150,7 +150,18 @@
           w.matches.forEach(function (m) {
             var h = hvem[m.side_one_id],
               a = hvem[m.side_two_id];
-            if (h && a) ud.push({ t: Math.round(Date.parse(m.start_game) / 1e3), st: m.status, h: lpNavn(h), a: lpNavn(a), hi: h.id, ai: a.id });
+            var r = m.results || {};
+            if (h && a)
+              ud.push({
+                sh: r.score_one,
+                sa: r.score_two,
+                t: Math.round(Date.parse(m.start_game) / 1e3),
+                st: m.status,
+                h: lpNavn(h),
+                a: lpNavn(a),
+                hi: h.id,
+                ai: a.id,
+              });
           });
         });
         return ud;
