@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.19.0
+// @version      9.19.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -630,8 +630,7 @@
       LH: "Liga Pro Ⓔ",
     };
     // Regler, der ikke giver overskud paa de rettede tal (24/12 2026). De taelles i resultatlisten, men giver ingen besked.
-    // Setka ③ (SR32) er sat paa pause 25/12 2026, fordi den aldrig er maalt med rigtige odds.
-    var KUN_TAEL = { LS: 1, S5: 1, SR32: 1 };
+    var KUN_TAEL = { LS: 1, S5: 1 };
     function vises(s) {
       return !KUN_TAEL[s.type];
     }
@@ -2087,7 +2086,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.19.0",
+      t = "9.19.1",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2301,7 +2300,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.19.0)",
+          "TT-scanner kører (v9.19.1)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -3724,7 +3723,7 @@
                                 " – kun til info, spil ikke (−2,5 % ROI med rigtige odds)</div>");
                         }),
                       (e +=
-                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – på pause</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">③ omkamp efter 3-2 tælles, men sendes ikke, før vi har målt den med rigtige odds</div>'),
+                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: ③ omkamp efter 3-2 → taberen fra første møde (min. 1,95)</div>'),
                       c.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
                     var n = { S5: "②", SR32: "③" };
                     (c
