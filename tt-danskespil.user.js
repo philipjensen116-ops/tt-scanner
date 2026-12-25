@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.10.0
+// @version      1.10.1
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s og Casinohouses bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -18,6 +18,7 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_openInTab
 // @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
 // @connect      tt.league-pro.com
 // ==/UserScript==
 // Når scanneren har et spil i Liga Pro eller TT Elite, åbnes den almindelige bordtennisside i en baggrundsfane, læses
@@ -399,10 +400,26 @@
       [],
     );
   }
+  // Listen tegner først kampene, når ResizeObserver har målt den, og Chrome kalder ikke ResizeObserver i en baggrundsfane. Derfor måles der
+  // én gang med det samme. Kun i den fane, scriptet selv har åbnet
+  function maalStraks(w) {
+    w.ResizeObserver = function (svar) {
+      var ro = this;
+      ro.observe = function (el) {
+        setTimeout(function () {
+          var b = el.getBoundingClientRect(),
+            s = [{ inlineSize: b.width, blockSize: b.height }];
+          svar([{ target: el, contentRect: b, borderBoxSize: s, contentBoxSize: s }], ro);
+        }, 0);
+      };
+      ro.unobserve = ro.disconnect = function () {};
+    };
+  }
   if (location.hostname === "www.casinohouse.dk") {
     Object.keys(CHSIDE).forEach(function (land) {
-      if (new URLSearchParams(location.search).get("championshipIds") === String(CHSIDE[land]))
-        engang("ch_" + land, "chvil_" + land, chLaes, chListe);
+      if (new URLSearchParams(location.search).get("championshipIds") !== String(CHSIDE[land])) return;
+      if (Date.now() - GM_getValue("chvil_" + land, 0) < 3e4) maalStraks(typeof unsafeWindow === "undefined" ? window : unsafeWindow);
+      engang("ch_" + land, "chvil_" + land, chLaes, chListe);
     });
     return;
   }
