@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.24.1
+// @version      9.25.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -643,14 +643,6 @@
     function link(e) {
       return e.slug && e.cid ? "\nhttps://www.sofascore.com/table-tennis/match/" + e.slug + "/" + e.cid + "#id:" + e.id : "";
     }
-    function oddsFor(s) {
-      return s.o && s.o.pre ? (s.pickHome ? s.o.pre[0] : s.o.pre[1]) : null;
-    }
-    function forLav(s) {
-      var od = oddsFor(s),
-        min = mindste(s.type);
-      return od != null && min != null && od < min;
-    }
     // Modstanderens historik i R1 ligger kun i browseren (ttR1Hist), ikke i koden, som er offentlig:
     // { d: "2026-12-22", p: { spillerId: [tabt, spil, 1 hvis han taber oftere end ventet] } }
     function r1Data(s) {
@@ -669,10 +661,6 @@
           ];
     }
     // Mod en almindelig modstander giver R1 under 1,60 ca. 0 i ROI paa de rettede tal; mod en staerk historik ca. +26 %
-    function r1Min(s) {
-      var k = r1Trin(s);
-      return k[k.length - 1][0];
-    }
     function r1Historik(s) {
       var x = r1Data(s),
         navn = s.pickHome ? s.e.an : s.e.hn;
@@ -703,7 +691,7 @@
             });
             linjer = linjer
               .filter(function (z) {
-                return !forLav(z.b.s) && !regelPause(z.b.s.type) && vises(z.b.s);
+                return !regelPause(z.b.s.type) && vises(z.b.s);
               })
               .sort(function (p, q) {
                 return p.b.s.e.t - q.b.s.e.t;
@@ -718,8 +706,7 @@
               });
             var txt = linjer
               .map(function (z) {
-                var s = z.b.s,
-                  od = oddsFor(s);
+                var s = z.b.s;
                 return (
                   "• " +
                   (z.begge ? "Uanset hvem der vinder" : "Hvis " + (z.b.w === 1 ? x.g.hn : x.g.an) + " vinder") +
@@ -732,8 +719,7 @@
                   " (" +
                   NAVN[s.type] +
                   ") | " +
-                  indsats(s.type, s) +
-                  (od ? " | odds nu " + od : "")
+                  indsats(s.type, s)
                 );
               })
               .join("\n");
@@ -2092,7 +2078,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.24.1",
+      t = "9.25.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2306,7 +2292,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.24.1)",
+          "TT-scanner kører (v9.25.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2347,29 +2333,38 @@
       });
     }
     // ---------- 9.8: 👍/👎 paa spilbeskederne ----------
-    // Svarene ligger i localStorage ttSvar: { "<kamp-id>" eller "<kamp-id>r<stilling>": { navn, pick, od, fra, svar, hcp, fik, fikHcp, grund, sendt, at } }
+    // Svarene ligger i localStorage ttSvar: { "<kamp-id>" eller "<kamp-id>r<stilling>": { navn, pick, fra, svar, hcp, fik, fikHcp, plus, b3, grund, sendt, at } }
+    // plus: 1 = tog den ekstra unit mod bet365, 0 = uden. b3: bet365s pris, som Philip saa den
     // hcp: 1 = tog −1,5 saet, 0 = kun vinder, 2 = −1,5 var ikke aabent
     // Alt laeses ud af selve beskeden, saa det er lige meget, hvilken computer der sendte den.
     var GRUND = { l: "Ikke åbent", o: "For lave odds", n: "Nåede det ikke", a: "Andet" };
     function laesBesked(txt) {
       var id = /#id:(\d+)/.exec(txt),
         hoved = /^🏓 (.+?) · (?:kl\. (\S+)|(\d-\d) i sæt)/.exec(txt),
-        spil = /👉 (.+?) vinder(?: live)?(?: @ (\d+\.\d+))?/.exec(txt),
-        fra = /Min\. odds: (\d+\.\d+)/.exec(txt);
+        spil = /👉 (.+?) vinder/.exec(txt),
+        // foerste tal er kampvinderens minimum. Foer 9.25 stod det i sin egen linje
+        fra = /(?:Min\. odds:|vinder(?: live)? \(\du fra) (\d+\.\d+)/.exec(txt),
+        pris = function (navn) {
+          var x = new RegExp(navn + ": (\\d+\\.\\d+)").exec(txt);
+          return x ? +x[1] : null;
+        };
       if (!id || !hoved || !spil) return null;
       return {
         k: id[1] + (hoved[3] ? "r" + hoved[3] : ""),
         navn: hoved[1],
         kl: hoved[2] || "",
         pick: spil[1],
-        od: spil[2] ? +spil[2] : null,
+        // prisen, da beskeden sidst blev rettet. Sofascores odds bruges ikke: dem kan man ikke spille paa
+        ds: pris("Danske Spil"),
+        mb: pris("Merkur"),
         fra: fra ? +fra[1] : null,
         harHcp: txt.indexOf("−1,5 sæt") > 0,
+        harPlus: txt.indexOf("\n📈 +1u") > 0,
       };
     }
     function svarOpdater(m, felter) {
       var S = LS_get("ttSvar", {}),
-        r = S[m.k] || { navn: m.navn, pick: m.pick, kl: m.kl, od: m.od, fra: m.fra, sendt: Date.now() };
+        r = S[m.k] || { navn: m.navn, pick: m.pick, kl: m.kl, fra: m.fra, sendt: Date.now() };
       Object.keys(felter).forEach(function (f) {
         r[f] = felter[f];
       });
@@ -2388,7 +2383,7 @@
     // { "<kamp-id>": [sti, tidspunkt] }), ellers deres bordtennisside.
     // Marathonbet og bet365 forbyder automatisk aflaesning i deres vilkaar, saa kampens adresse slaas aldrig op. Her er kun faste
     // adresser: "alle" er bordtennissiden, og en adresse under LP, TE, TC eller SE bruges i stedet for den liga.
-    var LIGANAVN = { LP: "Liga Pro", TE: "TT Elite", TC: "TT Cup", SE: "Setka" },
+    var SIDENAVN = { LP: "Liga Pro", TE: "TT Elite", TC: "TT Cup", SE: "Setka" },
       SIDER = {
         mar: { navn: "Marathonbet", alle: "https://www.marathonbet.dk/da/betting/Table+Tennis", LP: "", TE: "", TC: "", SE: "" },
         b3: { navn: "bet365", alle: "https://www.bet365.dk/#/AC/B92/C1/D50/E2/F163/", LP: "", TE: "", TC: "", SE: "" },
@@ -2406,7 +2401,7 @@
         ds = kampSti("ttDSlink", m.k),
         mb = kampSti("ttMBlink", m.k),
         fast = function (x) {
-          return { text: x.navn + ": " + (x[l] ? LIGANAVN[l] : "bordtennis") + " ↗", url: x[l] || x.alle };
+          return { text: x.navn + ": " + (x[l] ? SIDENAVN[l] : "bordtennis") + " ↗", url: x[l] || x.alle };
         },
         egne = [
           {
@@ -2453,13 +2448,21 @@
               [kn("⏱ Nåede det ikke", "g-n"), kn("Andet", "g-a")],
             ];
       if (m.harHcp && r.hcp == null) return [[kn("Også −1,5 sæt", "h-1"), kn("Kun vinder", "h-0")], [kn("🔒 −1,5 ikke åbent", "h-2")]];
-      if (!r.fik) return [(m.od ? [kn("Samme odds " + m.od.toFixed(2), "same")] : []).concat(kn("✏️ Skriv odds", "skriv")), [kn("↩︎ Ret", "ret")]];
+      if (!r.fik)
+        return [
+          (m.ds ? [kn("Danske Spil " + m.ds.toFixed(2), "od-ds")] : []).concat(m.mb ? kn("Merkur " + m.mb.toFixed(2), "od-mb") : []),
+          [kn("✏️ Skriv odds", "skriv"), kn("↩︎ Ret", "ret")],
+        ].filter(function (x) {
+          return x.length;
+        });
+      if (m.harPlus && r.plus == null) return [[kn("📈 Med +1u", "p-1"), kn("Uden +1u", "p-0")], [kn("↩︎ Ret", "ret")]];
       return [
         [
           kn(
             "✅ @ " +
               r.fik.toFixed(2) +
               (r.hcp === 1 ? " + −1,5" + (r.fikHcp ? " @ " + r.fikHcp.toFixed(2) : "") : r.hcp === 2 ? " (−1,5 ikke åbent)" : "") +
+              (r.plus === 1 ? " 📈 +1u" + (r.b3 ? " (bet365 " + r.b3.toFixed(2) + ")" : "") : "") +
               " · ret",
             "ret",
           ),
@@ -2621,14 +2624,18 @@
       if (m && String(q.data).slice(0, 2) === "s|") {
         var ny = { at: Date.now() };
         if (d === "ja") ny = { svar: "ja", grund: null, at: ny.at };
-        else if (d === "nej") ny = { svar: "nej", hcp: null, fik: null, fikHcp: null, at: ny.at };
-        else if (d === "ret") ny = { svar: null, grund: null, hcp: null, fik: null, fikHcp: null, at: ny.at };
+        else if (d === "nej") ny = { svar: "nej", hcp: null, fik: null, fikHcp: null, plus: null, b3: null, at: ny.at };
+        else if (d === "ret") ny = { svar: null, grund: null, hcp: null, fik: null, fikHcp: null, plus: null, b3: null, at: ny.at };
         else if (d.slice(0, 2) === "g-" && GRUND[d.slice(2)]) ny.grund = d.slice(2);
         else if (d.slice(0, 2) === "h-") ny.hcp = +d.slice(2);
-        else if (d === "same") ny.fik = m.od;
+        else if (d.slice(0, 2) === "p-") ny.plus = +d.slice(2);
+        else if (d === "od-ds") ny.fik = m.ds;
+        else if (d === "od-mb") ny.fik = m.mb;
+        // "Samme odds" fra foer 9.25 var Sofascores pris
+        else if (d === "same") d = "skriv";
         // knapper kan vaere trykket paa en besked, den anden computer sendte: udfyld det, tastaturet allerede viser
         if (d.slice(0, 2) === "g-") ny.svar = "nej";
-        if (d.slice(0, 2) === "h-" || d === "same" || d === "skriv") ny.svar = "ja";
+        if (d.slice(0, 2) === "h-" || d.slice(0, 2) === "p-" || d.slice(0, 3) === "od-" || d === "skriv") ny.svar = "ja";
         beskedHusk(q.message.text, q.message.message_id); // ogsaa beskeder fra foer 9.9 eller fra den anden computer
         r = svarOpdater(m, ny);
         if (d === "skriv")
@@ -2636,6 +2643,7 @@
             m.harHcp && r.hcp === 1
               ? "Svar på beskeden med dine odds, først vinder, så −1,5. Fx: 1.72 2.30"
               : "Svar på beskeden med dine odds, fx 1.72";
+        if (d === "p-1") svar = "Svar gerne på beskeden med bet365s pris, fx: b 2.03";
         if (d === "g-o") svar = "Svar gerne på beskeden med de odds, du kunne få";
         visAlle(q.message, m, r);
       }
@@ -2663,6 +2671,8 @@
             return x > 1 && x < 100;
           });
       if (!m || !tal.length) return Promise.resolve();
+      // "b 2.03" er bet365s pris ved den ekstra unit
+      if (/^\s*b/i.test(msg.text)) return visAlle(msg.reply_to_message, m, svarOpdater(m, { b3: tal[0], plus: 1 }));
       var foer = LS_get("ttSvar", {})[m.k] || {},
         ny = { fik: tal[0], at: Date.now() };
       if (foer.svar !== "nej") {
@@ -3279,41 +3289,19 @@
     }
     function N(e, t) {
       var n = e.e,
-        q = e,
-        i = e.o,
-        r = o[e.type],
         a = "R1" === e.type ? " | " + E(r1Historik(e)) : "",
-        l = i && i.pre ? (e.pickHome ? i.pre[0] : i.pre[1]) : null;
-      if ((l && (a += " | før kamp: <b>" + l + "</b> (min. " + ("R1" === e.type ? r1Min(e) : r.kamp) + ")"), "inprogress" !== n.st))
+        x = m[e.type];
+      if ("inprogress" !== n.st)
         return (
           a +
           " | Indsats før kamp: " +
-          (function (e, t) {
-            var n = m[e];
-            if (n.off) return '<b style="color:#9ca3af">' + (n.msg || "spil ikke (ingen fordel med rigtige odds)") + "</b>";
-            if ("R1" === e) {
-              var i = r1Trin(q).find(function (x) {
-                return t >= x[0];
-              });
-              return null == t
-                ? "tjek odds: <b>" + trinTekst(r1Trin(q)) + " + 1 unit −1,5 sæt</b>"
-                : i
-                  ? '<b style="color:#34d399">' + enh(i[1]) + " moneyline + 1 unit −1,5 sæt</b>"
-                  : '<b style="color:#f87171">spil ikke (moneyline under ' + r1Min(q).toFixed(2) + ")</b>";
-            }
-            if (null == t) return "tjek odds: <b>" + trinTekst(n.trin) + saetTekst(n) + "</b>";
-            var k = n.trin.find(function (x) {
-              return t >= x[0];
-            });
-            if (!k && n.hcp && !n.sammen && t >= mindste(e))
-              return "kampvinder: spil ikke (for lav odds), <b>kun" + saetTekst({ trin: [], hcp: n.hcp }).replace(" +", "") + "</b>";
-            return k
-              ? '<b style="color:#34d399">' + enh(k[1]) + saetTekst({ trin: [], hcp: n.hcp }) + "</b>"
-              : '<b style="color:#f87171">spil ikke (for lav odds)</b>';
-          })(e.type, l)
+          (x.off
+            ? '<b style="color:#9ca3af">' + (x.msg || "spil ikke (ingen fordel med rigtige odds)") + "</b>"
+            : "R1" === e.type
+              ? "tjek odds: <b>" + trinTekst(r1Trin(e)) + " + 1 unit −1,5 sæt</b>"
+              : "tjek odds: <b>" + trinTekst(x.trin) + saetTekst(x) + "</b>")
         );
       var d = ((e.pickHome ? n.hc : n.ac) || 0) + "-" + ((e.pickHome ? n.ac : n.hc) || 0),
-        u = i && i.live ? (e.pickHome ? i.live[0] : i.live[1]) : null,
         p = (function (e, t) {
           if ("R1" === e.type && "2-2" === t && e.e.s && e.e.s.length >= 3) {
             for (var n = 0, i = 0; i < 3; i++) {
@@ -3326,33 +3314,13 @@
           return { min: (o[e.type].live || {})[t] || null, note: "" };
         })(e, d),
         c = p.min,
-        f = (function (e, t, n, i) {
-          var r,
-            a = i || o[e].live[t];
-          if (!a) return { u: 0, txt: "" };
-          if (!(r = "R1" === e || "R2" === e ? [[a, 1]] : []).length) return { u: 0, txt: "" };
-          if (null == n)
-            return {
-              u: null,
-              txt:
-                "tjek live-odds: " +
-                r
-                  .map(function (e) {
-                    return "≥" + e[0].toFixed(2) + " = " + e[1] + " unit" + (e[1] > 1 ? "s" : "");
-                  })
-                  .join(", "),
-            };
-          for (var l = 0; l < r.length; l++) if (n >= r[l][0]) return { u: r[l][1], txt: r[l][1] + " unit" + (r[l][1] > 1 ? "s" : "") };
-          return { u: 0, txt: "spil ikke (for lav odds)" };
-        })(e.type, d, u, c);
+        spil = ("R1" === e.type || "R2" === e.type) && c;
       return (
         (a += ' | <span style="color:#fbbf24">LIVE ' + E(e.pick) + " " + d + " i sæt" + (p.note ? " (" + p.note + ")" : "") + "</span>"),
-        u && (a += " live-odds <b>" + u + "</b>"),
         c && (a += " (værdi ved ≥" + c.toFixed(2) + ")"),
-        f.txt && (a += ' → <b style="color:' + (f.u ? "#34d399" : 0 === f.u ? "#f87171" : "#fbbf24") + '">' + f.txt + "</b>"),
+        spil && (a += ' → <b style="color:#fbbf24">tjek live-odds: ≥' + c.toFixed(2) + " = 1 unit</b>"),
         (s[e.type] || []).indexOf(d) >= 0 &&
-          c &&
-          0 !== f.u &&
+          spil &&
           refillAaben(e) &&
           !regelPause(e.type) &&
           j(
@@ -3364,11 +3332,9 @@
               n.an +
               "\n👉 " +
               e.pick +
-              " vinder live" +
-              (u ? " @ " + u.toFixed(2) : "") +
-              " (1u)\nMin. odds: " +
+              " vinder live (1u fra " +
               c.toFixed(2) +
-              "\n\nℹ️ " +
+              ")\n\nℹ️ " +
               (n.ns
                 ? e.pick +
                   " er " +
@@ -3672,7 +3638,48 @@
       });
     }
     // En linje for hver bookmaker med units efter trappen. ⭐ er den bedste pris, hvis den er over reglens minimum
-    function bogLinjer(s, trin) {
+    // Philip 25/12 2026: +1 unit paa kampvinder, naar prisen ligger langt over bet365s. Philip slaar selv bet365 op, for deres side maa ikke
+    // laeses. 15 % over den viste pris er ca. 5 % over prisen uden deres margin. IKKE testet paa data: tillaegget gemmes for sig i
+    // ttSvar (plus, b3) og maa ikke blandes ind i reglernes ROI. Reglens minimum skal holde, og kampen faar hoejst 5 units med −1,5 saet.
+    var LANGT = 1.15;
+    function plusLinje(s, trin, hcp, pris) {
+      if (DSLIGA[s.type] === "LP" && !s.e.skift && !(lpMatch(s.e) || {}).ok) return "";
+      var plads = function (x) {
+          var u = unitsVed(x, trin);
+          return u && u + 1 + (hcp ? 1 : 0) <= 5;
+        },
+        kraev = function (b) {
+          return Math.ceil(b * LANGT * 100 - 1e-6) / 100;
+        };
+      if (pris && unitsVed(pris, trin))
+        return plads(pris)
+          ? "📈 +1u ved " + pris.toFixed(2) + ", hvis bet365 giver " + (Math.floor((pris / LANGT) * 100 + 1e-6) / 100).toFixed(2) + " eller lavere"
+          : "";
+      // ingen pris at regne ud fra: tre faerdige par fra reglens minimum og op, "bet365s pris → den pris, du skal have"
+      var P = [],
+        loft = 0;
+      for (var i = Math.ceil((trin[0][0] / LANGT) * 20 - 1e-6), nr = 0; nr < 9; nr++, i++) {
+        if (plads(kraev(i / 20))) P.push(i / 20);
+        else loft = 1;
+      }
+      if (!P.length) return "";
+      var top = trin.filter(function (x) {
+        return !plads(x[0]);
+      })[0];
+      return (
+        "📈 +1u: bet365 " +
+        [P[0], P[P.length >> 1], P[P.length - 1]]
+          .filter(function (b, n, A) {
+            return A.indexOf(b) === n;
+          })
+          .map(function (b) {
+            return b.toFixed(2) + " → " + kraev(b).toFixed(2);
+          })
+          .join(" · ") +
+        (loft && top ? " (kun under " + top[0].toFixed(2) + ")" : "")
+      );
+    }
+    function bogLinjer(s, trin, hcp) {
       var L = [
           ["🇩🇰 Danske Spil: ", bogOdds(BOG.ds, s)],
           ["☀️ Merkur: ", merkur(s)],
@@ -3687,7 +3694,14 @@
         var u = unitsVed(x[1], trin);
         return x[0] + x[1].toFixed(2) + (u ? " (" + u + "u)" : " (for lavt)") + (u && x[1] === top ? " ⭐" : "");
       });
-      return mangler.length ? ud.concat("⏳ Henter odds fra " + mangler.join(" og ") + "…") : ud;
+      if (!mangler.length) {
+        var bedst = L.reduce(function (h, x) {
+            return Math.max(h, x[1]);
+          }, 0),
+          linje = plusLinje(s, trin, hcp, bedst);
+        return linje ? ud.concat(linje) : ud;
+      }
+      return ud.concat("⏳ Henter odds fra " + mangler.join(" og ") + "…");
     }
     // Priserne gemmes med spillet, saa bookmakerne kan sammenlignes bagefter
     function gemPriser(s, x) {
@@ -3698,28 +3712,27 @@
       });
       return JSON.stringify([x.ds, x.mb]) !== foer;
     }
-    // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder @ 1.55 (3u)" og "Min. odds: 1.50 (3u)"
+    // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder (1u fra 1.60, 2u fra 1.75)". Sofascores odds staar ikke i beskeden, for dem kan
+    // man ikke spille paa. De gemmes kun med spillet (gemSpil)
     function trappe(t, s) {
       var n = m[t],
         trin = ("R1" === t ? r1Trin(s) : n.trin).slice().reverse(),
-        od = oddsFor(s),
-        nu = 0;
-      trin.forEach(function (x) {
-        if (od && od >= x[0]) nu = x[1];
-      });
-      var linjer = [
-        "👉 " + s.pick + " vinder" + (od ? " @ " + od.toFixed(2) + (nu ? " (" + nu + "u)" : " (for lavt, spil ikke)") : " (tjek odds)"),
-        "Min. odds: " + trin[0][0].toFixed(2) + " (" + trin[0][1] + "u)",
-      ];
-      trin.slice(1).forEach(function (x) {
-        linjer.push("Fra " + x[0].toFixed(2) + ": " + x[1] + "u");
-      });
-      linjer = linjer.concat(bogLinjer(s, trin));
+        linjer = [
+          "👉 " +
+            s.pick +
+            " vinder (" +
+            trin
+              .map(function (x) {
+                return x[1] + "u fra " + x[0].toFixed(2);
+              })
+              .join(", ") +
+            ")",
+        ];
+      linjer = linjer.concat(bogLinjer(s, trin, "R1" === t || n.hcp));
       if ("R1" === t) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Spilles sammen med kampvinder");
       else if (n.hcp)
         linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", (n.sammen ? "Kun sammen med kampvinder. " : "") + "Min. odds: " + n.hcp.toFixed(2));
       if ("R1" === t) linjer.push("", "ℹ️ " + r1Historik(s));
-      if (od) linjer.push("", "📗 Odds fra Sofascore");
       return linjer.join("\n");
     }
     function saetTekst(n) {
@@ -3875,7 +3888,7 @@
                       E(t.pick) +
                       "</span> | min. odds " +
                       o[t.type].kamp +
-                      (t.o && t.o.pre ? "" : " (tjek odds hos din bookmaker)") +
+                      " (tjek odds hos din bookmaker)" +
                       N(t, "TT Elite") +
                       ("EK" === t.type ? "" : " | alternativt 1. sæt ved ≥" + o.E32.s1.toFixed(2)) +
                       " | kun før kamp, ingen live-spil" +
@@ -3917,7 +3930,7 @@
                 ": SPIL " +
                 E(t.pick) +
                 "</span>" +
-                ("SR32" !== t.type || (t.o && t.o.pre) ? "" : " | (tjek odds hos din bookmaker)") +
+                ("SR32" !== t.type ? "" : " | (tjek odds hos din bookmaker)") +
                 N(t, "Setka") +
                 x(t) +
                 "</div>";
@@ -3981,7 +3994,6 @@
               }
               iDag.pause[e.e.id] = regelPause(e.type);
               if (iDag.pause[e.e.id]) return; // huskes ikke som sendt: startes reglen igen, kommer aabne spil med
-              var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
               var navn = r[e.type] + (e.giver ? " ★" : ""),
                 tekst =
                   "\n" +
