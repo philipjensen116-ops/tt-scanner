@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.8.0
-// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets' og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
+// @version      1.9.0
+// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets' og Bet25s bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
-// @match        https://www.unibet.dk/betting/sports/filter/table_tennis/*
+// @match        https://bet25.dk/sport/bordtennis/international/*
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
 // @run-at       document-idle
@@ -26,12 +26,12 @@
 // faktisk spiller. Sofascore beholder nogle gange navnet på en spiller, der er skiftet ud.
 // Merkur Bets: vilkårene (16.2) tillader privat brug og forbyder ikke aflæsning. Listen læses kun i den fane, scriptet selv
 // har åbnet til et nyt spil, og aldrig, når der er logget ind. Én side pr. land.
-// Unibet: vilkårene (3.4.3) og Kambis regler (6.5) tillader privat brug og forbyder ikke aflæsning. Samme måde som Merkur, én side
-// pr. liga. Kun Liga Pro og TT Elite, for TT Cup og Setka har de ikke.
+// Bet25: vilkårene forbyder ikke aflæsning (læst 25/12 2026). Samme måde som Merkur, én side pr. liga. Kun TT Elite og TT Cup, for
+// Liga Pro og Setka har de ikke.
 (function () {
   var MBSIDE = { cze: "cze/53", pol: "pol/178", int: "int/240" };
-  var UBSIDE = { cze: ["LP", "czech_republic/czech_liga_pro"], pol: ["TE", "tt_elite_series"] },
-    UBROD = "/betting/sports/filter/table_tennis/";
+  var BESIDE = { pol: "tt-elite-series", cup: "tt-cup-(m)" },
+    BEROD = "/sport/bordtennis/international/";
   var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE" };
 
   // ---------- Liga Pros egen side ----------
@@ -200,7 +200,7 @@
       fane = GM_openInTab("https://danskespil.dk/oddset/sport/820/bordtennis/matches", { active: false });
       setTimeout(luk, 25e3);
     });
-    // En side, der kun læses i den fane, scriptet selv åbner: "mb" er Merkur, "ub" er Unibet
+    // En side, der kun læses i den fane, scriptet selv åbner: "mb" er Merkur, "be" er Bet25
     var enSide = function (bog, land, adresse) {
       var egen = null,
         lukEgen = function () {
@@ -221,16 +221,26 @@
         if (egen && !egen.closed) return;
         GM_setValue(bog + "vil_" + land, Date.now());
         egen = GM_openInTab(adresse, { active: false });
-        setTimeout(lukEgen, 25e3);
+        setTimeout(function () {
+          // kom der intet svar, tælles det i ttBogFejl: { be_pol: [antal, tidspunkt] }, så det kan ses, hvilken side der driller
+          if (egen && !egen.closed)
+            try {
+              var F = JSON.parse(localStorage.getItem("ttBogFejl") || "{}"),
+                x = F[bog + "_" + land] || [0, 0];
+              F[bog + "_" + land] = [x[0] + 1, Date.now()];
+              localStorage.setItem("ttBogFejl", JSON.stringify(F));
+            } catch (e) {}
+          lukEgen();
+        }, 25e3);
       });
     };
     Object.keys(MBSIDE).forEach(function (land) {
       enSide("mb", land, "https://sports2.merkurbets.dk/da/tournament-location/bordtennis/63/" + MBSIDE[land] + "/alle/0");
     });
-    Object.keys(UBSIDE).forEach(function (land) {
-      enSide("ub", land, "https://www.unibet.dk" + UBROD + UBSIDE[land][1] + "/all/matches");
+    Object.keys(BESIDE).forEach(function (land) {
+      enSide("be", land, "https://bet25.dk" + BEROD + BESIDE[land]);
     });
-    document.documentElement.dataset.ttub = "1";
+    document.documentElement.dataset.ttbe = "1";
     document.documentElement.dataset.ttmb = "1";
     // Scanneren skriver kampene i ttLPsp: [{ t, n: [navne] }]. Svaret er ttLP: { at, kampe: [{ t, st, h, a, hi, ai }] }
     document.addEventListener("ttLPhent", function () {
@@ -299,7 +309,7 @@
     return ud;
   }
   // Læser den fane, scriptet selv har åbnet, så snart antallet af odds er det samme to gange i træk
-  function engang(navn, vil, laesListe, erUde) {
+  function engang(navn, vil, laesListe) {
     if (Date.now() - GM_getValue(vil, 0) > 3e4) return;
     GM_setValue(vil, 0);
     var nr = 0,
@@ -310,7 +320,7 @@
           return /^\d+\.\d\d$/.test(x);
         }).length;
       if (antal && antal === foer) {
-        var ude = erUde ? erUde() : T.indexOf("Log ind") >= 0;
+        var ude = T.indexOf("Log ind") >= 0;
         return GM_setValue(navn, { at: Date.now(), inde: ude ? 0 : 1, kampe: ude ? laesListe(T, Date.now()) : [] });
       }
       foer = antal;
@@ -324,62 +334,31 @@
     return;
   }
 
-  // ---------- Unibet ----------
-  // Hver kamp er en række med klokkeslæt, to navne og to odds. Kampe i gang har intet klokkeslæt. Rækken har ikke noget link, så
-  // kampens nummer og starttid tages fra de data, siden selv har tegnet rækken med. Mangler de, bruges klokkeslættet
-  function ubLaes(liga, nu) {
-    var ud = [],
-      alle = function (el, navn) {
-        return [].map.call(el.querySelectorAll('[data-test-name="' + navn + '"]'), function (x) {
-          return x.textContent.trim();
-        });
-      };
-    document.querySelectorAll('[data-test-name="matchEvent"]').forEach(function (r) {
-      var kl = /^(\d\d):(\d\d)$/.exec(alle(r, "clockDisplayContainer")[0] || ""),
-        navne = alle(r, "teamName"),
-        od = alle(r, "odds");
-      if (!kl || navne.length !== 2 || od.length !== 2 || !(+od[0] > 1 && +od[1] > 1)) return; // i gang eller lukket marked
+  // ---------- Bet25 ----------
+  // "Bordtennis • International • TT Elite Series", "2", "1", så fre, 04:35, navn, navn, 1.63, 2.19 for hver kommende kamp.
+  // Datoen står der ikke, så tidspunktet er det næste med det klokkeslæt
+  function beLaes(T, nu) {
+    var liga = "",
+      ud = [],
+      tal = /^\d+\.\d\d$/;
+    T.forEach(function (x, i) {
+      if (/^Bordtennis • /.test(x)) liga = mbLiga(x.split(" • ").pop());
+      var kl = /^(\d\d):(\d\d)$/.exec(x);
+      if (!liga || !kl || !/^(man|tir|ons|tor|fre|lør|søn|i dag|i morgen)/i.test(T[i - 1] || "")) return;
+      if (!tal.test(T[i + 3]) || !tal.test(T[i + 4]) || tal.test(T[i + 5])) return; // lukket marked
       var d = new Date(nu),
-        t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), +kl[1], +kl[2]).getTime(),
-        k = ubKamp(r);
-      if (t < nu - 432e5) t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, +kl[1], +kl[2]).getTime();
-      if (k && Date.parse(k.start)) t = Date.parse(k.start);
-      if (t > nu - 6e5 && t < nu + 144e5)
-        ud.push({
-          l: liga,
-          h: navne[0],
-          a: navne[1],
-          o: [+od[0], +od[1]],
-          t: t / 1e3,
-          u: k && /^\d+$/.test(k.id) ? "/betting/sports/event/" + k.id : undefined,
-        });
+        t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), +kl[1], +kl[2]).getTime();
+      if (t < nu - 6e5) t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, +kl[1], +kl[2]).getTime();
+      // samme klokkeslæt en anden dag
+      var dage = ["søn", "man", "tir", "ons", "tor", "fre", "lør"];
+      if (dage.indexOf(T[i - 1].slice(0, 3).toLowerCase()) >= 0 && T[i - 1].slice(0, 3).toLowerCase() !== dage[new Date(t).getDay()]) return;
+      if (t < nu + 144e5) ud.push({ l: liga, h: T[i + 1], a: T[i + 2], o: [+T[i + 3], +T[i + 4]], t: t / 1e3 });
     });
     return ud;
   }
-  function ubKamp(r) {
-    try {
-      var n = Object.keys(r).find(function (x) {
-          return x.indexOf("__reactFiber") === 0;
-        }),
-        f = n && r[n];
-      for (var i = 0; f && i < 8; i++, f = f.return)
-        if (f.memoizedProps && f.memoizedProps.event && f.memoizedProps.event.id) return f.memoizedProps.event;
-    } catch (e) {}
-    return null;
-  }
-  if (location.hostname === "www.unibet.dk") {
-    Object.keys(UBSIDE).forEach(function (land) {
-      if (location.pathname.indexOf(UBROD + UBSIDE[land][1]) !== 0) return;
-      engang(
-        "ub_" + land,
-        "ubvil_" + land,
-        function (T, nu) {
-          return ubLaes(UBSIDE[land][0], nu);
-        },
-        function () {
-          return !!document.querySelector('[data-test-name="header-login-button"]');
-        },
-      );
+  if (location.hostname === "bet25.dk") {
+    Object.keys(BESIDE).forEach(function (land) {
+      if (decodeURIComponent(location.pathname) === BEROD + BESIDE[land]) engang("be_" + land, "bevil_" + land, beLaes);
     });
     return;
   }
