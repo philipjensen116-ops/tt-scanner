@@ -6,4 +6,4 @@ Finder bordtennisspil på Sofascore og sender dem til din egen Telegram-bot. Kø
 
 Telegram-nøglen sættes op i panelet på Sofascore og gemmes kun i din egen browser, aldrig i koden.
 
-**[Installér Danske Spil-odds](https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-danskespil.user.js)** (valgfrit). Så står Danske Spils odds på kampvinder i beskederne for Liga Pro og TT Elite. Scriptet åbner selv deres bordtennisside i en baggrundsfane i nogle sekunder, når der er et spil, og læser kun, når du ikke er logget ind. Det samme gælder Merkur Bets og Unibet. Findes kampens side dér, åbner knappen i beskeden den direkte.
+**[Installér Danske Spil-odds](https://raw.githubusercontent.com/philipjensen116-ops/tt-scanner/main/tt-danskespil.user.js)** (valgfrit). Så står Danske Spils odds på kampvinder i beskederne for Liga Pro og TT Elite. Scriptet åbner selv deres bordtennisside i en baggrundsfane i nogle sekunder, når der er et spil, og læser kun, når du ikke er logget ind. Det samme gælder Merkur Bets og Unibet.

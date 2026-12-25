@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.27.0
+// @version      9.27.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2389,85 +2389,21 @@
       svarOpdater(m, {});
       return tastatur(m, {});
     }
-    // ---------- 9.23: links til bookmakerne ----------
-    // Danske Spil, Merkur og Unibet: kampens egen side, naar den stod paa den side, vi laeste odds fra (ttDSlink, ttMBlink og ttUBlink:
-    // { "<kamp-id>": [sti, tidspunkt] }), ellers deres bordtennisside.
-    // bet365 forbyder automatisk aflaesning i sine vilkaar, saa kampens adresse slaas aldrig op. Her er kun faste
-    // adresser: "alle" er bordtennissiden, og en adresse under LP, TE, TC eller SE bruges i stedet for den liga.
-    var SIDENAVN = { LP: "Liga Pro", TE: "TT Elite", TC: "TT Cup", SE: "Setka" },
-      SIDER = {
-        b3: { navn: "bet365", alle: "https://www.bet365.dk/#/AC/B92/C1/D50/E2/F163/", LP: "", TE: "", TC: "", SE: "" },
-      },
-      DSROD = "https://danskespil.dk",
-      MBROD = "https://www.merkurbets.dk/sports",
-      UBROD = "https://www.unibet.dk";
-    function ligaFor(navn) {
-      return /^Liga Pro/.test(navn) ? "LP" : /^TT Elite/.test(navn) ? "TE" : /^Setka/.test(navn) ? "SE" : "TC";
-    }
-    function kampSti(noegle, k) {
-      return (LS_get(noegle, {})[parseInt(k, 10)] || [])[0];
-    }
-    function sideKnapper(m) {
-      var l = ligaFor(m.navn),
-        ds = kampSti("ttDSlink", m.k),
-        mb = kampSti("ttMBlink", m.k),
-        ub = kampSti("ttUBlink", m.k),
-        fast = function (x) {
-          return { text: x.navn + ": " + (x[l] ? SIDENAVN[l] : "bordtennis") + " ↗", url: x[l] || x.alle };
-        },
-        egne = [
-          {
-            text: "Merkur: " + (mb ? "kampen" : "bordtennis") + " ↗",
-            url: MBROD + (mb || "/tournament-location/bordtennis/63/" + { LP: "cze/53", TE: "pol/178", TC: "cze/53", SE: "int/240" }[l] + "/alle/0"),
-          },
-        ];
-      // Danske Spil og Unibet har hverken TT Cup eller Setka
-      var begge = l === "LP" || l === "TE";
-      if (ds || begge)
-        egne.unshift({ text: "Danske Spil: " + (ds ? "kampen" : "bordtennis") + " ↗", url: DSROD + (ds || "/oddset/sport/820/bordtennis/matches") });
-      var igen = { text: "🔄 Søg odds igen", callback_data: "s|igen" };
-      if (!ub && !begge) return [egne, [igen, fast(SIDER.b3)]];
-      return [
-        egne,
-        [
-          {
-            text: "Unibet: " + (ub ? "kampen" : "bordtennis") + " ↗",
-            url:
-              UBROD +
-              (ub || "/betting/sports/filter/table_tennis/" + (l === "TE" ? "tt_elite_series" : "czech_republic/czech_liga_pro") + "/all/matches"),
-          },
-          fast(SIDER.b3),
-        ],
-        [igen],
-      ];
-    }
     // Uden forbogstaver, saa det kan soeges frem: "Hejl Jr P." bliver "Hejl", "Marcel Pikous" bliver staaende
     function soegenavn(n) {
       return n.replace(/(\s+(\p{L}{1,2}\.|\p{L}|Jr\.?|Sr\.?))+$/u, "") || n;
     }
-    // Spillerens navn kan kopieres med et tryk, og oddslinjerne linker til selve kampen. Teksten er uaendret, saa
-    // laesBesked virker som foer. Telegram taeller offset og length i UTF-16, ligesom JavaScript.
+    // Spillerens navn kan kopieres med et tryk. Links til bookmakerne er fjernet i 9.27.1 (Philip 25/12 2026): oddsene staar i beskeden.
+    // Telegram taeller offset og length i UTF-16, ligesom JavaScript.
     function entiteter(txt) {
-      var id = /#id:(\d+)/.exec(txt),
-        p = /^🏓/.test(txt) && /👉 (.+?) vinder/.exec(txt),
-        ud = [];
-      if (p) ud.push({ type: "code", offset: p.index + 3, length: soegenavn(p[1]).length });
-      [
-        [/🇩🇰 Danske Spil: \d+\.\d+/, "ttDSlink", DSROD],
-        [/☀️ Merkur: \d+\.\d+/, "ttMBlink", MBROD],
-        [/🟢 Unibet: \d+\.\d+/, "ttUBlink", UBROD],
-      ].forEach(function (x) {
-        var l = x[0].exec(txt),
-          u = id && kampSti(x[1], id[1]);
-        if (l && u) ud.push({ type: "text_link", offset: l.index, length: l[0].length, url: x[2] + u });
-      });
-      return JSON.stringify(ud);
+      var p = /^🏓/.test(txt) && /👉 (.+?) vinder/.exec(txt);
+      return JSON.stringify(p ? [{ type: "code", offset: p.index + 3, length: soegenavn(p[1]).length }] : []);
     }
     function tastatur(m, r) {
       var kn = function (tekst, d) {
         return { text: tekst, callback_data: "s|" + d };
       };
-      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")]].concat(sideKnapper(m));
+      if (!r.svar) return [[kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")], [kn("🔄 Søg odds igen", "igen")]];
       if (r.svar === "nej")
         return r.grund
           ? [[kn("👎 " + GRUND[r.grund] + (r.fik ? " (" + r.fik.toFixed(2) + ")" : "") + " · ret", "ret")]]
@@ -3943,26 +3879,11 @@
       });
     }
     // ---------- 9.14: odds hos Danske Spil (Liga Pro og TT Elite) ----------
-    // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t, u: kampens side }] }, skrevet af tt-danskespil.user.js
+    // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t }] }, skrevet af tt-danskespil.user.js
     var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", E32: "TE", E31: "TE", EK: "TE" };
-    // Kampens side, som den stod paa siden med odds
-    function linkGem(noegle, id, u) {
-      u = {
-        ttMBlink: /^\/da(\/event\/63\/[\w\/.%-]*)$/,
-        ttUBlink: /^(\/betting\/sports\/event\/\d+)$/,
-        ttDSlink: /^(\/oddset\/sports\/event\/\d+\/[\w\/.%-]*)$/,
-      }[noegle].exec(u || "");
-      if (!u) return;
-      var L = LS_get(noegle, {});
-      Object.keys(L).forEach(function (n) {
-        if (Date.now() - L[n][1] > 1296e5) delete L[n];
-      });
-      L[id] = [u[1], Date.now()];
-      LS_set(noegle, L);
-    }
     var ALLELIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE" }, DSLIGA),
       BOG = {
-        ds: { liga: DSLIGA, gemt: "ttDS", link: "ttDSlink", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
+        ds: { liga: DSLIGA, gemt: "ttDS", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
       },
       MB = { cze: /LP|TC/, pol: /TE/, int: /SE/ }; // Merkur Bets har en side pr. land
     [
@@ -3978,7 +3899,6 @@
         BOG[x[0] + land] = {
           liga: liga,
           gemt: tt + land,
-          link: tt + "link",
           flag: "tt" + x[0],
           hent: tt + "hent" + land,
           klar: tt + "klar" + land,
@@ -3999,21 +3919,17 @@
       if (!l || !D || !D.kampe || Date.now() - D.at > 24e4 || "notstarted" !== s.e.st) return null;
       var fund = [],
         loest = 0,
-        par = function (k, i) {
-          return [k.o[i], k.u];
-        },
         find = function (k) {
           if (k.l !== l || Math.abs(k.t - s.e.t) > 1200) return;
-          if (sammeNavn(s.e.hn, k.h, loest) && sammeNavn(s.e.an, k.a, loest)) fund.push(par(k, s.pickHome ? 0 : 1));
-          else if (sammeNavn(s.e.hn, k.a, loest) && sammeNavn(s.e.an, k.h, loest)) fund.push(par(k, s.pickHome ? 1 : 0));
+          if (sammeNavn(s.e.hn, k.h, loest) && sammeNavn(s.e.an, k.a, loest)) fund.push(k.o[s.pickHome ? 0 : 1]);
+          else if (sammeNavn(s.e.hn, k.a, loest) && sammeNavn(s.e.an, k.h, loest)) fund.push(k.o[s.pickHome ? 1 : 0]);
         };
       D.kampe.forEach(find);
       if (!fund.length) {
         loest = 1; // foerst nu maa der vaere en slaafejl i navnet
         D.kampe.forEach(find);
       }
-      if (fund.length === 1 && fund[0][1]) linkGem(b.link, s.e.id, fund[0][1]);
-      return fund.length === 1 ? fund[0][0] : null; // hellere ingen odds end en forkert kamps
+      return fund.length === 1 ? fund[0] : null; // hellere ingen odds end en forkert kamps
     }
     function merkur(s) {
       return bogOdds(BOG.mbcze, s) || bogOdds(BOG.mbpol, s) || bogOdds(BOG.mbint, s);
