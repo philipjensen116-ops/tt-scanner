@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.33.0
+// @version      9.33.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -675,6 +675,8 @@
       S5: "Setka ②",
       SR32: "Setka ③",
       SR3L: "Setka ③ (længst hvile)",
+      TCA: "TT Cup-kandidat (1-0 mod 0-1)",
+      TCH: "TT Cup-kandidat (tabte 2-3 mod tabte 0-3)",
       LS: "Liga Pro Ⓐ",
       LR1: "Liga Pro Ⓑ",
       LS5: "Liga Pro Ⓒ",
@@ -685,7 +687,8 @@
     // Regler, der ikke giver overskud paa de rettede tal (24/12 2026). De taelles i resultatlisten, men giver ingen besked.
     // Fra 9.31 ogsaa SR3L (Setka ③, naar vores spiller har haft laengst hvile: vinder kun ca. 49 %) og EL (TT Elite ③, omkamp
     // efter 1-3 med kortest hvile), som foerst skal maales paa rigtige odds.
-    var KUN_TAEL = { LS: 1, S5: 1, SR3L: 1, EL: 1 };
+    // TCA og TCH er to kandidater i TT Cup (se cupKandidater).
+    var KUN_TAEL = { LS: 1, S5: 1, SR3L: 1, EL: 1, TCA: 1, TCH: 1 };
     function vises(s) {
       return !KUN_TAEL[s.type];
     }
@@ -832,17 +835,25 @@
       LS_set("ttLog", L);
     }
     // Hvorfor var der en pause? Kun til fejlfinding, tredje felt i ttPauser. "stod stille": V er ikke blevet kaldt i over 3 minutter,
-    // fx fordi computeren sov, eller Chrome havde sat fanen i stå
+    // fx fordi computeren sov, eller Chrome havde sat fanen i stå. Sofascores egen side genindlæser sig selv hver halve time, så den
+    // seneste fejl (ttFejl) og det seneste tik (ttTik) gemmes i browseren. Ellers forsvinder årsagen ved genindlæsningen
     var sidstTik = 0,
-      stille = 0,
-      sidstFejl = "";
+      foerTik = LS_get("ttTik", 0), // sidste tik på den forrige side
+      stille = 0;
     function tik() {
       var nu = Date.now();
       if (sidstTik && nu - sidstTik > 18e4) stille = nu;
       sidstTik = nu;
+      LS_set("ttTik", nu);
+    }
+    function gemFejl(e) {
+      LS_set("ttFejl", { t: Date.now(), e: String(e).slice(0, 80) });
     }
     function pauseGrund(fra) {
-      return performance.timeOrigin > fra ? "genindlæst" : stille > fra ? "stod stille" : sidstFejl || "ukendt";
+      var f = LS_get("ttFejl", null);
+      if (f && f.t > fra) return f.e;
+      if (performance.timeOrigin > fra) return foerTik - fra > 18e4 ? "scanningen hang" : "stod stille, genindlæst";
+      return stille > fra ? "stod stille" : "ukendt";
     }
     function hjerteslag(ver) {
       var g = LS_get("ttHeartbeat", null),
@@ -857,7 +868,6 @@
         LS_set("ttPauser", P);
       }
       LS_set("ttHeartbeat", { ver: ver, t: nu, loaded: Math.round(performance.timeOrigin) });
-      sidstFejl = "";
       vagtPing();
     }
     // Vagten: en adresse hos hc-ping.com faar et tomt kald efter hver vellykket scanning.
@@ -1888,6 +1898,30 @@
       if ((H.length === 2 && A.length === 2 && !m) || (H.length === 3 && A.length === 3) || (m && nul(m))) return false;
       return nul(A[0]) && M(A[0]) === e.a && nul(H[0]) && M(H[0]) !== e.h;
     }
+    // To kandidater i TT Cup, som kun taelles. De giver ingen beskeder og ingen opslag.
+    // TCA: 2. kamp i puljen, udespilleren vandt sin foerste, hjemmespilleren tabte sin, og udespilleren har spillet senest.
+    // TCH: tabte sin sidste kamp 2-3 mod en, der tabte sin 0-3, og har spillet senest. "regel" er kampe, der allerede er et rigtigt spil
+    function cupKandidater(liste, regel) {
+      var nu = NOW() / 1e3,
+        ud = [],
+        tabt = function (g, p) {
+          return M(g) === p ? -1 : Math.min(g.hc, g.ac);
+        };
+      liste.forEach(function (e) {
+        if (e.st !== "notstarted" || e.t > nu + 10800 || regel[e.id]) return;
+        var H = dagensKampe(liste, e.h, e),
+          A = dagensKampe(liste, e.a, e);
+        if (!H.length || !A.length || !H.concat(A).every(B)) return; // vent, til de tidligere kampe er slut
+        var senest = H[0].t - A[0].t, // over 0: hjemmespilleren har spillet senest
+          h = tabt(H[0], e.h),
+          a = tabt(A[0], e.a);
+        if (senest < -600 && H.length === 1 && A.length === 1 && I(H[0]) !== I(e) && h >= 0 && a < 0)
+          ud.push({ e: e, type: "TCA", pick: e.an, pickHome: false });
+        else if (senest > 600 && h === 2 && a === 0) ud.push({ e: e, type: "TCH", pick: e.hn, pickHome: true });
+        else if (senest < -600 && a === 2 && h === 0) ud.push({ e: e, type: "TCH", pick: e.an, pickHome: false });
+      });
+      return ud;
+    }
     function udeSejr(liste) {
       var nu = NOW() / 1e3;
       return liste
@@ -2188,7 +2222,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.33.0", // samme som @version
+      t = "9.33.1", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4119,8 +4153,8 @@
     }
     // ---------- 9.14: odds hos Danske Spil (Liga Pro og TT Elite) ----------
     // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t }] }, skrevet af tt-danskespil.user.js
-    var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", LV: "LP", E32: "TE", E31: "TE", EK: "TE" };
-    var ALLELIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE" }, DSLIGA),
+    var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", LV: "LP", E32: "TE", E31: "TE", EK: "TE", EL: "TE" };
+    var ALLELIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE", SR3L: "SE", TCA: "TC", TCH: "TC" }, DSLIGA),
       BOG = {
         ds: { liga: DSLIGA, gemt: "ttDS", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
       },
@@ -4365,6 +4399,8 @@
       S5: "Setka ②",
       SR32: "Setka ③",
       SR3L: "Setka ③ (længst hvile)",
+      TCA: "TT Cup-kandidat (1-0 mod 0-1)",
+      TCH: "TT Cup-kandidat (tabte 2-3 mod tabte 0-3)",
       LS: "Liga Pro Ⓐ",
       LR1: "Liga Pro Ⓑ",
       LS5: "Liga Pro Ⓒ",
@@ -4423,6 +4459,13 @@
           try {
             c.concat(f, b).forEach(function (s) {
               if (!vises(s) && ("notstarted" === s.e.st || ligeStartet(s))) gemSpil(s, LIG);
+            });
+            var regel = {};
+            d.concat(p).forEach(function (s) {
+              regel[s.e.id] = 1;
+            });
+            cupKandidater(LIG[0], regel).forEach(function (s) {
+              gemSpil(s, LIG);
             });
           } catch (x) {
             fejlet(x);
@@ -4663,11 +4706,19 @@
           });
         });
     }
+    // Bliver en scanning ikke færdig på 5 minutter, venter den på et svar, der aldrig kommer. Så begynder en ny
+    var scanNr = 0,
+      scanStart = 0;
     function V() {
       tik();
+      if (h && Date.now() - scanStart > 3e5) {
+        gemFejl("scanningen hang");
+        h = !1;
+      }
       try {
         paamind();
       } catch (e) {}
+      var nr;
       if (!h) {
         if (!i && window.__ttRelayWin && !window.__ttRelayWin.closed)
           try {
@@ -4678,6 +4729,8 @@
               "Sofascore-pause – prøver selv igen kl. " +
               new Date(f).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" }))
           : ((h = !0),
+            (scanStart = Date.now()),
+            (nr = ++scanNr),
             (document.getElementById("tt9-time").textContent = "opdaterer..."),
             Promise.all([D(15005), D(19041), D(15004), D(19039)])
               .then(function (e) {
@@ -4703,7 +4756,7 @@
                 return runde(klar(), true).then(vent);
               })
               .catch(function (e) {
-                sidstFejl = String(e).slice(0, 80);
+                gemFejl(e);
                 if (String(e).indexOf("403") >= 0) {
                   ((PAUSE = PAUSE + 1),
                     (f = Date.now() + (PAUSE === 1 ? 12e4 : PAUSE === 2 ? 3e5 : 6e5)),
@@ -4727,7 +4780,7 @@
                     (document.getElementById("tt9-body").innerHTML = "Fejl: " + E(e) + " – prøver igen om 30 sek."));
               })
               .then(function () {
-                h = !1;
+                if (nr === scanNr) h = !1; // en gammel scanning må ikke slippe en ny løs
               }));
       }
     }
