@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.28.0
+// @version      9.29.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2095,7 +2095,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.28.0", // samme som @version
+      t = "9.29.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2375,6 +2375,7 @@
         ds: pris("Danske Spil"),
         mb: pris("Merkur"),
         be: pris("Bet25"),
+        ch: pris("Casinohouse"),
         fra: fra ? +fra[1] : null,
         harHcp: txt.indexOf("−1,5 sæt") > 0,
         harPlus: txt.indexOf("\n📈 ") > 0,
@@ -2435,7 +2436,7 @@
       if (!r.fik)
         return [
           (m.ds ? [kn("Danske Spil " + m.ds.toFixed(2), "od-ds")] : []).concat(m.mb ? kn("Merkur " + m.mb.toFixed(2), "od-mb") : []),
-          m.be ? [kn("Bet25 " + m.be.toFixed(2), "od-be")] : [],
+          (m.be ? [kn("Bet25 " + m.be.toFixed(2), "od-be")] : []).concat(m.ch ? kn("Casinohouse " + m.ch.toFixed(2), "od-ch") : []),
           [kn("✏️ Skriv odds", "skriv"), kn("↩︎ Ret", "ret")],
         ].filter(function (x) {
           return x.length;
@@ -2630,6 +2631,7 @@
         else if (d === "od-ds") ny.fik = m.ds;
         else if (d === "od-mb") ny.fik = m.mb;
         else if (d === "od-be") ny.fik = m.be;
+        else if (d === "od-ch") ny.fik = m.ch;
         // "Samme odds" fra foer 9.25 var Sofascores pris
         else if (d === "same") d = "skriv";
         // knapper kan vaere trykket paa en besked, den anden computer sendte: udfyld det, tastaturet allerede viser
@@ -2883,7 +2885,7 @@
     }
     // Den bedste pris hos de sider, vi laeser. 0: ingen odds
     function bedstPris(s) {
-      return Math.max(bogOdds(BOG.ds, s) || 0, merkur(s) || 0, bet25(s) || 0);
+      return Math.max(bogOdds(BOG.ds, s) || 0, merkur(s) || 0, bet25(s) || 0, casinohouse(s) || 0);
     }
     // Har Philip endnu ikke set en pris over minimum paa et spil, der stadig kan spilles?
     function manglerPris(s) {
@@ -2897,7 +2899,7 @@
       if (r.svar === "ja" || r.grund === "n" || !vises(s) || regelPause(s.type) || s.e.t - Date.now() / 1e3 < PAAMIND + 75) return false;
       return !Object.keys(S).some(function (mid) {
         var m = laesBesked(S[mid].t);
-        return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.be || 0) >= min;
+        return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0) >= min;
       });
     }
     // Er prisen kommet over minimum siden beskeden, kommer der een ny besked. En rettelse er stille og bliver ikke set
@@ -3909,6 +3911,7 @@
     [
       ["mb", "MB", MB],
       ["be", "BE", { pol: /TE/, cup: /TC/ }], // Bet25 har en side pr. liga
+      ["ch", "CH", { pol: /TE/, cup: /TC/ }], // det har Casinohouse ogsaa
     ].forEach(function (x) {
       Object.keys(x[2]).forEach(function (land) {
         var liga = {},
@@ -3927,7 +3930,7 @@
       });
     });
     function bogNavn(n) {
-      return n === "ds" ? "Danske Spil" : n.indexOf("be") === 0 ? "Bet25" : "Merkur";
+      return n === "ds" ? "Danske Spil" : n.indexOf("be") === 0 ? "Bet25" : n.indexOf("ch") === 0 ? "Casinohouse" : "Merkur";
     }
     // "a, b og c"
     function opregn(L) {
@@ -3956,6 +3959,9 @@
     }
     function bet25(s) {
       return bogOdds(BOG.bepol, s) || bogOdds(BOG.becup, s);
+    }
+    function casinohouse(s) {
+      return bogOdds(BOG.chpol, s) || bogOdds(BOG.chcup, s);
     }
     function unitsVed(pris, trin) {
       var u = 0;
@@ -4051,6 +4057,7 @@
           ["🇩🇰 Danske Spil: ", bogOdds(BOG.ds, s)],
           ["☀️ Merkur: ", merkur(s)],
           ["🟢 Bet25: ", bet25(s)],
+          ["🏠 Casinohouse: ", casinohouse(s)],
         ].filter(function (x) {
           return x[1];
         }),
@@ -4062,6 +4069,7 @@
       if (BOG.ds.venter && BOG.ds.liga[s.type] && !bogOdds(BOG.ds, s)) mangler.push("Danske Spil");
       if (bogVenter("mb", s.type) && !merkur(s)) mangler.push("Merkur");
       if (bogVenter("be", s.type) && !bet25(s)) mangler.push("Bet25");
+      if (bogVenter("ch", s.type) && !casinohouse(s)) mangler.push("Casinohouse");
       var ud = L.map(function (x) {
         var u = unitsVed(x[1], trin);
         return x[0] + x[1].toFixed(2) + (u ? " (" + u + "u)" : " (for lavt)") + (u && x[1] === top ? " ⭐" : "");
@@ -4077,12 +4085,12 @@
     }
     // Priserne gemmes med spillet, saa bookmakerne kan sammenlignes bagefter
     function gemPriser(s, x) {
-      var ny = { ds: bogOdds(BOG.ds, s), mb: merkur(s), be: bet25(s) },
-        foer = JSON.stringify([x.ds, x.mb, x.be]);
+      var ny = { ds: bogOdds(BOG.ds, s), mb: merkur(s), be: bet25(s), ch: casinohouse(s) },
+        foer = JSON.stringify([x.ds, x.mb, x.be, x.ch]);
       Object.keys(ny).forEach(function (n) {
         if (ny[n]) x[n] = ny[n];
       });
-      return JSON.stringify([x.ds, x.mb, x.be]) !== foer;
+      return JSON.stringify([x.ds, x.mb, x.be, x.ch]) !== foer;
     }
     // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder (1u fra 1.60, 2u fra 1.75)". Sofascores odds staar ikke i beskeden, for dem kan
     // man ikke spille paa. De gemmes kun med spillet (gemSpil)
@@ -4459,7 +4467,7 @@
                   klar = function () {
                     return [raa[0], raa[1], raa[2], lpFaerdig(lpRet(lpNye(raa[3])))].map(udenSpoegelser);
                   };
-                // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Merkur, Bet25), regnes
+                // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Merkur, Bet25, Casinohouse), regnes
                 // der igen, og beskederne rettes. Sofascore spoerges ikke igen imens
                 var koe = Promise.resolve(),
                   vent = function (svar) {

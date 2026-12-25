@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.9.0
-// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets' og Bet25s bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
+// @version      1.10.0
+// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s og Casinohouses bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
 // @match        https://bet25.dk/sport/bordtennis/international/*
+// @match        https://www.casinohouse.dk/betting*
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
 // @run-at       document-idle
@@ -28,10 +29,12 @@
 // har åbnet til et nyt spil, og aldrig, når der er logget ind. Én side pr. land.
 // Bet25: vilkårene forbyder ikke aflæsning (læst 25/12 2026). Samme måde som Merkur, én side pr. liga. Kun TT Elite og TT Cup, for
 // Liga Pro og Setka har de ikke.
+// Casinohouse: vilkårene forbyder kun automatik, der skal vinde over deres software (læst 25/12 2026). Samme måde som Bet25.
 (function () {
   var MBSIDE = { cze: "cze/53", pol: "pol/178", int: "int/240" };
   var BESIDE = { pol: "tt-elite-series", cup: "tt-cup-(m)" },
     BEROD = "/sport/bordtennis/international/";
+  var CHSIDE = { pol: 35507, cup: 5363 }; // Casinohouses numre for TT Elite og TT Cup
   var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE" };
 
   // ---------- Liga Pros egen side ----------
@@ -200,7 +203,7 @@
       fane = GM_openInTab("https://danskespil.dk/oddset/sport/820/bordtennis/matches", { active: false });
       setTimeout(luk, 25e3);
     });
-    // En side, der kun læses i den fane, scriptet selv åbner: "mb" er Merkur, "be" er Bet25
+    // En side, der kun læses i den fane, scriptet selv åbner: "mb" er Merkur, "be" er Bet25, "ch" er Casinohouse
     var enSide = function (bog, land, adresse) {
       var egen = null,
         lukEgen = function () {
@@ -240,6 +243,10 @@
     Object.keys(BESIDE).forEach(function (land) {
       enSide("be", land, "https://bet25.dk" + BEROD + BESIDE[land]);
     });
+    Object.keys(CHSIDE).forEach(function (land) {
+      enSide("ch", land, "https://www.casinohouse.dk/betting?page=championship&championshipIds=" + CHSIDE[land] + "&periodType=0");
+    });
+    document.documentElement.dataset.ttch = "1";
     document.documentElement.dataset.ttbe = "1";
     document.documentElement.dataset.ttmb = "1";
     // Scanneren skriver kampene i ttLPsp: [{ t, n: [navne] }]. Svaret er ttLP: { at, kampe: [{ t, st, h, a, hi, ai }] }
@@ -285,6 +292,12 @@
             ? "TE"
             : "";
   }
+  // ["", 25, 12] og ["", 01, 30] til et tidspunkt. Året står der ikke
+  function tidspunkt(d, kl, nu) {
+    var aar = new Date(nu).getFullYear();
+    if (new Date(aar, d[2] - 1, +d[1]) < nu - 2592e6) aar++;
+    return new Date(aar, d[2] - 1, +d[1], +kl[1], +kl[2]).getTime();
+  }
   function mbLaes(T, nu) {
     var links = {}; // "navn|navn|25/12|01:30" til kampens side
     document.querySelectorAll('a[href*="/event/63/"]').forEach(function (a) {
@@ -300,22 +313,20 @@
       var j = T[i + 2] === "+" ? i + 4 : i + 2,
         tal = /^\d+\.\d\d$/;
       if (T[j] !== "1" || !tal.test(T[j + 1]) || T[j + 2] !== "2" || !tal.test(T[j + 3])) return; // lukket marked
-      var aar = new Date(nu).getFullYear();
-      if (new Date(aar, d[2] - 1, +d[1]) < nu - 2592e6) aar++;
-      var t = new Date(aar, d[2] - 1, +d[1], +kl[1], +kl[2]).getTime();
+      var t = tidspunkt(d, kl, nu);
       if (t > nu - 6e5 && t < nu + 144e5)
         ud.push({ l: liga, h: T[i - 2], a: T[i - 1], o: [+T[j + 1], +T[j + 3]], t: t / 1e3, u: links[[T[i - 2], T[i - 1], x, T[i + 1]].join("|")] });
     });
     return ud;
   }
   // Læser den fane, scriptet selv har åbnet, så snart antallet af odds er det samme to gange i træk
-  function engang(navn, vil, laesListe) {
+  function engang(navn, vil, laesListe, rod) {
     if (Date.now() - GM_getValue(vil, 0) > 3e4) return;
     GM_setValue(vil, 0);
     var nr = 0,
       foer = 0;
     (function proev() {
-      var T = tekster(document.body),
+      var T = tekster(document.body).concat(rod ? rod() : []),
         antal = T.filter(function (x) {
           return /^\d+\.\d\d$/.test(x);
         }).length;
@@ -359,6 +370,39 @@
   if (location.hostname === "bet25.dk") {
     Object.keys(BESIDE).forEach(function (land) {
       if (decodeURIComponent(location.pathname) === BEROD + BESIDE[land]) engang("be_" + land, "bevil_" + land, beLaes);
+    });
+    return;
+  }
+
+  // ---------- Casinohouse ----------
+  // "25/12 • 04:35", "TT Elite Series • Verden", (Live), navn, navn, 1, 1.66, 2, 2.00 for hver kommende kamp. Kampe i gang har ingen dato
+  function chLaes(T, nu) {
+    var ud = [],
+      tal = /^\d+\.\d\d$/;
+    T.forEach(function (x, i) {
+      var m = /^(\d\d)\/(\d\d) • (\d\d):(\d\d)$/.exec(x),
+        liga = m && mbLiga(T[i + 1] || ""),
+        j = i + (T[i + 2] === "Live" ? 3 : 2);
+      if (!liga || T[j + 2] !== "1" || !tal.test(T[j + 3]) || T[j + 4] !== "2" || !tal.test(T[j + 5])) return; // lukket marked
+      var t = tidspunkt(m, [0, m[3], m[4]], nu);
+      if (t > nu - 6e5 && t < nu + 144e5) ud.push({ l: liga, h: T[j], a: T[j + 1], o: [+T[j + 3], +T[j + 5]], t: t / 1e3 });
+    });
+    return ud;
+  }
+  // Kampene ligger i et element for sig (shadow root), som tekster(document.body) ikke ser
+  function chListe() {
+    return [].reduce.call(
+      document.querySelectorAll("div"),
+      function (T, e) {
+        return e.shadowRoot ? T.concat(tekster(e.shadowRoot)) : T;
+      },
+      [],
+    );
+  }
+  if (location.hostname === "www.casinohouse.dk") {
+    Object.keys(CHSIDE).forEach(function (land) {
+      if (new URLSearchParams(location.search).get("championshipIds") === String(CHSIDE[land]))
+        engang("ch_" + land, "chvil_" + land, chLaes, chListe);
     });
     return;
   }
