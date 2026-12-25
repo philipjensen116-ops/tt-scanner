@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.29.1
+// @version      9.29.2
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2095,7 +2095,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.29.1", // samme som @version
+      t = "9.29.2", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2629,6 +2629,8 @@
           ny.grund = d.slice(2);
           // "Ikke åbent" paa en besked uden odds: saa kommer der lyd ved de foerste odds, ogsaa naar de er for lave (Philip 25/12 2026)
           ny.uden = d === "g-l" && !(m.ds || m.mb || m.be || m.ch) ? 1 : 0;
+          // Staar odds i beskeden, gemmes den bedste, og der spoerges ikke (Philip 25/12 2026)
+          if (d === "g-o") ny.fik = Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0) || null;
         } else if (d.slice(0, 2) === "h-") ny.hcp = +d.slice(2);
         else if (d.slice(0, 2) === "p-") ny.plus = +d.slice(2);
         else if (d === "od-ds") ny.fik = m.ds;
@@ -2648,7 +2650,7 @@
               ? "Svar på beskeden med dine odds, først vinder, så −1,5. Fx: 1.72 2.30"
               : "Svar på beskeden med dine odds, fx 1.72";
         if (d === "p-1") svar = "Svar gerne på beskeden med bet365s pris, fx: b 2.03";
-        if (d === "g-o") svar = "Svar gerne på beskeden med de odds, du kunne få";
+        if (d === "g-o" && !r.fik) svar = "Svar gerne på beskeden med de odds, du kunne få";
         visAlle(q.message, m, r);
       }
       if (String(q.data).slice(0, 2) === "p|") {
