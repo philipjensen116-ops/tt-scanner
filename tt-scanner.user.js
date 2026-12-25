@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.29.0
+// @version      9.29.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2095,7 +2095,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.29.0", // samme som @version
+      t = "9.29.1", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2625,8 +2625,11 @@
         if (d === "ja") ny = { svar: "ja", grund: null, at: ny.at };
         else if (d === "nej") ny = { svar: "nej", hcp: null, fik: null, fikHcp: null, plus: null, b3: null, at: ny.at };
         else if (d === "ret") ny = { svar: null, grund: null, hcp: null, fik: null, fikHcp: null, plus: null, b3: null, at: ny.at };
-        else if (d.slice(0, 2) === "g-" && GRUND[d.slice(2)]) ny.grund = d.slice(2);
-        else if (d.slice(0, 2) === "h-") ny.hcp = +d.slice(2);
+        else if (d.slice(0, 2) === "g-" && GRUND[d.slice(2)]) {
+          ny.grund = d.slice(2);
+          // "Ikke åbent" paa en besked uden odds: saa kommer der lyd ved de foerste odds, ogsaa naar de er for lave (Philip 25/12 2026)
+          ny.uden = d === "g-l" && !(m.ds || m.mb || m.be || m.ch) ? 1 : 0;
+        } else if (d.slice(0, 2) === "h-") ny.hcp = +d.slice(2);
         else if (d.slice(0, 2) === "p-") ny.plus = +d.slice(2);
         else if (d === "od-ds") ny.fik = m.ds;
         else if (d === "od-mb") ny.fik = m.mb;
@@ -2902,7 +2905,7 @@
         return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0) >= min;
       });
     }
-    // Er prisen kommet over minimum siden beskeden, kommer der een ny besked. En rettelse er stille og bliver ikke set
+    // Er prisen kommet over minimum siden beskeden, kommer der een ny besked med lyd. En rettelse er stille og bliver ikke set
     function prisKommet(L) {
       var S = LS_get("ttBesk", {});
       L.filter(manglerPris).forEach(function (s) {
@@ -2922,7 +2925,13 @@
           return;
         if (!bedstPris(s)) return;
         var tekst = spilTekst(s, "🔄 Odds læst kl. " + R(Date.now() / 1e3) + "\n");
-        if (!unitsVed(bedstPris(s), trinFor(s))) return void retSpil(id, navn, tekst); // for lavt: kun en stille rettelse
+        if (!unitsVed(bedstPris(s), trinFor(s))) {
+          // for lavt: en stille rettelse. Kun efter "Ikke åbent" kommer der en besked, og kun een gang
+          var r = LS_get("ttSvar", {})[id] || {};
+          if (r.grund === "l" && r.uden)
+            j("lavt|" + id + "|" + s.type, "🏓 " + navn + " · kl. " + R(s.e.t) + " 💰 Odds er åbnet, men for lave", tekst);
+          return void retSpil(id, navn, tekst);
+        }
         j("od|" + id + "|" + s.type, "🏓 " + navn + " · kl. " + R(s.e.t) + " 💰 Nu er der odds", tekst);
         retSpil(id, navn, tekst);
       });
