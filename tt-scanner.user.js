@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.32.0
+// @version      9.33.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2188,7 +2188,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.32.0", // samme som @version
+      t = "9.33.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2454,12 +2454,33 @@
     // hcp: 1 = tog −1,5 saet, 0 = kun vinder, 2 = −1,5 var ikke aabent
     // Alt laeses ud af selve beskeden, saa det er lige meget, hvilken computer der sendte den.
     var GRUND = { l: "Ikke åbent", o: "For lave odds", n: "Nåede det ikke", a: "Andet" };
+    // Spilleren staar foerst og modstanderen i parentes (Philip 25/12 2026): "👉 SPIL PÅ: Jonas B. (mod Karel C.)", og paa linjen under
+    // "Vinder: 1u fra 1.60, 2u fra 1.75". Foer 9.33 stod kampen paa sin egen linje og derunder "👉 Jonas B. vinder (1u fra 1.60)":
+    // de beskeder ligger stadig i Telegram og skal kunne laeses
+    var SPILPAA = "👉 SPIL PÅ: ";
+    function spilLinje(pick, e) {
+      return SPILPAA + pick + " (mod " + (pick === e.hn ? e.an : e.hn) + ")";
+    }
+    // { pick, mod, at: hvor navnet begynder }
+    function laesSpil(txt) {
+      var x = /👉 SPIL PÅ: (.+?) \(mod (.+)\)/.exec(txt);
+      if (x) return { pick: x[1], mod: x[2], at: x.index + SPILPAA.length };
+      x = /👉 (.+?) vinder/.exec(txt);
+      if (!x) return null;
+      var par = /\n(.+) – (.+)\n/.exec(txt);
+      return { pick: x[1], mod: par ? (par[1] === x[1] ? par[2] : par[1]) : null, at: x.index + 3 };
+    }
+    // Linjeskiftet foer selve spillet: alt derfra byttes ud, naar en besked rettes
+    function spilStart(txt) {
+      return txt.search(/\n(?:👉 SPIL PÅ: |[^\n]+ – [^\n]+\n)/);
+    }
     function laesBesked(txt) {
       var id = /#id:(\d+)/.exec(txt),
         hoved = /^🏓 (.+?) · (?:kl\. (\S+)|(\d-\d) i sæt)/.exec(txt),
-        spil = /👉 (.+?) vinder/.exec(txt),
+        spil = laesSpil(txt),
+        trin = /(?:\nVinder(?: live)?: |👉 .+? vinder(?: live)? \()(\d+u fra [^)\n]*)/.exec(txt),
         // foerste tal er kampvinderens minimum. Foer 9.25 stod det i sin egen linje
-        fra = /(?:Min\. odds:|vinder(?: live)? \(\du fra) (\d+\.\d+)/.exec(txt),
+        fra = /(?:Min\. odds:|vinder(?: live)?(?: \(|: )\du fra) (\d+\.\d+)/i.exec(txt),
         pris = function (navn) {
           var x = new RegExp(navn + ": (\\d+\\.\\d+)").exec(txt);
           return x ? +x[1] : null;
@@ -2469,7 +2490,7 @@
         k: id[1] + (hoved[3] ? "r" + hoved[3] : ""),
         navn: hoved[1],
         kl: hoved[2] || "",
-        pick: spil[1],
+        pick: spil.pick,
         // prisen, da beskeden sidst blev rettet. Sofascores odds bruges ikke: dem kan man ikke spille paa
         ds: pris("Danske Spil"),
         mb: pris("Merkur"),
@@ -2478,8 +2499,8 @@
         fra: fra ? +fra[1] : null,
         harHcp: txt.indexOf("−1,5 sæt") > 0,
         harPlus: txt.indexOf("\n📈 ") > 0,
-        // "(1u fra 1.85, 2u fra 2.05)": saa kan knapperne vise det antal units, der bliver gemt
-        trin: ((spil && /vinder(?: live)? \(([^)]*u fra[^)]*)\)/.exec(txt)) || ["", ""])[1]
+        // "1u fra 1.85, 2u fra 2.05": saa kan knapperne vise det antal units, der bliver gemt
+        trin: (trin ? trin[1] : "")
           .split(", ")
           .filter(Boolean)
           .map(function (x) {
@@ -2512,8 +2533,14 @@
     // Spillerens navn kan kopieres med et tryk. Oddslinjerne har ingen links (Philip 25/12 2026).
     // Telegram taeller offset og length i UTF-16, ligesom JavaScript.
     function entiteter(txt) {
-      var p = /^🏓/.test(txt) && /👉 (.+?) vinder/.exec(txt);
-      return JSON.stringify(p ? [{ type: "code", offset: p.index + 3, length: soegenavn(p[1]).length }] : []);
+      var p = /^🏓/.test(txt) && laesSpil(txt);
+      if (!p) return "[]";
+      var n = soegenavn(p.pick).length,
+        ud = [{ type: "code", offset: p.at, length: n }];
+      // resten er fed. Telegram tillader ikke fed oven i det, der kan kopieres
+      if (txt.slice(p.at - SPILPAA.length, p.at) === SPILPAA) ud.unshift({ type: "bold", offset: p.at - 9, length: 8 });
+      if (p.pick.length > n) ud.push({ type: "bold", offset: p.at + n, length: p.pick.length - n });
+      return JSON.stringify(ud);
     }
     function tastatur(m, r) {
       var kn = function (tekst, d) {
@@ -2882,7 +2909,7 @@
               m = t.indexOf("\n⏳ ") > 0 && laesBesked(t);
             if (!m) return;
             var f = iDag[m.k + "|" + m.navn],
-              i = t.search(/\n[^\n]+ – [^\n]+\n/),
+              i = spilStart(t),
               ny = t;
             if (sendt("nej|" + m.k)) ny = uden(t.replace(/\n⏳ Modstanderen[^\n]*/, "\n❌ Spil ikke, modstanderen er skiftet ud"));
             else if (f && f.pick === m.pick && i > 0) ny = t.slice(0, i) + f.tekst;
@@ -2931,7 +2958,7 @@
       return Promise.all(
         Object.keys(S).map(function (mid) {
           var m = laesBesked(S[mid].t),
-            i = S[mid].t.search(/\n[^\n]+ – [^\n]+\n/);
+            i = spilStart(S[mid].t);
           if (!m || m.k !== k || m.navn !== navn || i < 0) return;
           var ny = S[mid].t.slice(0, i) + tekst;
           if (ny !== S[mid].t) return retBesked(mid, ny, svar[k]);
@@ -3658,14 +3685,10 @@
             n.id + "|" + d,
             "🏓 R1 refill · " + d + " i sæt" + (p.note ? " (" + p.note + ")" : ""),
             "\n" +
-              n.hn +
-              " – " +
-              n.an +
-              "\n👉 " +
-              e.pick +
-              " vinder live (1u fra " +
+              spilLinje(e.pick, n) +
+              "\nVinder live: 1u fra " +
               c.toFixed(2) +
-              ")\n\nℹ️ " +
+              "\n\nℹ️ " +
               (n.ns
                 ? e.pick +
                   " er " +
@@ -4064,18 +4087,18 @@
       Object.keys(S).forEach(function (mid) {
         var m = laesBesked(S[mid].t),
           e = m && kamp[m.k],
-          par = /\n(.+) – (.+)\n/.exec(S[mid].t);
-        if (!e || !par || iDag.pause[m.k]) return;
+          par = laesSpil(S[mid].t);
+        if (!e || !par || !par.mod || iDag.pause[m.k]) return;
         // den, der er skiftet ud: staar i beskeden, men ikke i kampen nu
         var ens = function (x, y) {
             return x === y || sammeNavn(x, y, 1) || sammeNavn(y, x, 1);
           },
           nu = [e.hn, e.an],
-          vaek = [par[1], par[2]].filter(function (x) {
+          vaek = [par.pick, par.mod].filter(function (x) {
             return !ens(x, nu[0]) && !ens(x, nu[1]);
           }),
           ny = nu.filter(function (x) {
-            return !ens(x, par[1]) && !ens(x, par[2]);
+            return !ens(x, par.pick) && !ens(x, par.mod);
           });
         if (vaek.length !== 1 || ny.length !== 1) return;
         var f = iDag[m.k + "|" + m.navn],
@@ -4286,7 +4309,7 @@
       });
       return JSON.stringify([x.ds, x.mb, x.be, x.ch]) !== foer;
     }
-    // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder (1u fra 1.60, 2u fra 1.75)". Sofascores odds staar ikke i beskeden, for dem kan
+    // Spillet i Telegram-beskeden, fx "Vinder: 1u fra 1.60, 2u fra 1.75" (se spilLinje). Sofascores odds staar ikke i beskeden, for dem kan
     // man ikke spille paa. De gemmes kun med spillet (gemSpil)
     // trin: [mindste odds, units] med det laveste trin foerst
     function trinFor(s) {
@@ -4296,17 +4319,16 @@
       var n = m[t],
         trin = trinFor(s),
         linjer = [
-          "👉 " +
-            s.pick +
-            " vinder (" +
+          spilLinje(s.pick, s.e),
+          "Vinder: " +
             trin
               .map(function (x) {
                 return x[1] + "u fra " + x[0].toFixed(2);
               })
-              .join(", ") +
-            ")",
+              .join(", "),
         ];
-      linjer = linjer.concat(bogLinjer(s, trin, "R1" === t || n.hcp));
+      if ("notstarted" !== s.e.st) linjer.push("⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum");
+      linjer = linjer.concat(modstander(s).split("\n").filter(Boolean), bogLinjer(s, trin, "R1" === t || n.hcp));
       if ("R1" === t) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Spilles sammen med kampvinder");
       else if (n.hcp)
         linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", (n.sammen ? "Kun sammen med kampvinder. " : "") + "Min. odds: " + n.hcp.toFixed(2));
@@ -4357,12 +4379,6 @@
     function spilTekst(s, ekstra) {
       return (
         "\n" +
-        s.e.hn +
-        " – " +
-        s.e.an +
-        ("notstarted" === s.e.st ? "" : "\n⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum") +
-        "\n" +
-        modstander(s) +
         trappe(s.type, s) +
         (ekstra ? "\n" + ekstra.trim() : "") +
         link(s.e)
