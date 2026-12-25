@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.26.1
+// @version      9.27.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2360,6 +2360,7 @@
         // prisen, da beskeden sidst blev rettet. Sofascores odds bruges ikke: dem kan man ikke spille paa
         ds: pris("Danske Spil"),
         mb: pris("Merkur"),
+        ub: pris("Unibet"),
         fra: fra ? +fra[1] : null,
         harHcp: txt.indexOf("−1,5 sæt") > 0,
         harPlus: txt.indexOf("\n📈 ") > 0,
@@ -2389,7 +2390,7 @@
       return tastatur(m, {});
     }
     // ---------- 9.23: links til bookmakerne ----------
-    // Danske Spil og Merkur: kampens egen side, naar den stod paa den side, vi laeste odds fra (ttDSlink og ttMBlink:
+    // Danske Spil, Merkur og Unibet: kampens egen side, naar den stod paa den side, vi laeste odds fra (ttDSlink, ttMBlink og ttUBlink:
     // { "<kamp-id>": [sti, tidspunkt] }), ellers deres bordtennisside.
     // bet365 forbyder automatisk aflaesning i sine vilkaar, saa kampens adresse slaas aldrig op. Her er kun faste
     // adresser: "alle" er bordtennissiden, og en adresse under LP, TE, TC eller SE bruges i stedet for den liga.
@@ -2398,7 +2399,8 @@
         b3: { navn: "bet365", alle: "https://www.bet365.dk/#/AC/B92/C1/D50/E2/F163/", LP: "", TE: "", TC: "", SE: "" },
       },
       DSROD = "https://danskespil.dk",
-      MBROD = "https://www.merkurbets.dk/sports";
+      MBROD = "https://www.merkurbets.dk/sports",
+      UBROD = "https://www.unibet.dk";
     function ligaFor(navn) {
       return /^Liga Pro/.test(navn) ? "LP" : /^TT Elite/.test(navn) ? "TE" : /^Setka/.test(navn) ? "SE" : "TC";
     }
@@ -2409,6 +2411,7 @@
       var l = ligaFor(m.navn),
         ds = kampSti("ttDSlink", m.k),
         mb = kampSti("ttMBlink", m.k),
+        ub = kampSti("ttUBlink", m.k),
         fast = function (x) {
           return { text: x.navn + ": " + (x[l] ? SIDENAVN[l] : "bordtennis") + " ↗", url: x[l] || x.alle };
         },
@@ -2418,10 +2421,25 @@
             url: MBROD + (mb || "/tournament-location/bordtennis/63/" + { LP: "cze/53", TE: "pol/178", TC: "cze/53", SE: "int/240" }[l] + "/alle/0"),
           },
         ];
-      // Danske Spil har hverken TT Cup eller Setka
-      if (ds || l === "LP" || l === "TE")
+      // Danske Spil og Unibet har hverken TT Cup eller Setka
+      var begge = l === "LP" || l === "TE";
+      if (ds || begge)
         egne.unshift({ text: "Danske Spil: " + (ds ? "kampen" : "bordtennis") + " ↗", url: DSROD + (ds || "/oddset/sport/820/bordtennis/matches") });
-      return [egne, [{ text: "🔄 Søg odds igen", callback_data: "s|igen" }, fast(SIDER.b3)]];
+      var igen = { text: "🔄 Søg odds igen", callback_data: "s|igen" };
+      if (!ub && !begge) return [egne, [igen, fast(SIDER.b3)]];
+      return [
+        egne,
+        [
+          {
+            text: "Unibet: " + (ub ? "kampen" : "bordtennis") + " ↗",
+            url:
+              UBROD +
+              (ub || "/betting/sports/filter/table_tennis/" + (l === "TE" ? "tt_elite_series" : "czech_republic/czech_liga_pro") + "/all/matches"),
+          },
+          fast(SIDER.b3),
+        ],
+        [igen],
+      ];
     }
     // Uden forbogstaver, saa det kan soeges frem: "Hejl Jr P." bliver "Hejl", "Marcel Pikous" bliver staaende
     function soegenavn(n) {
@@ -2437,6 +2455,7 @@
       [
         [/🇩🇰 Danske Spil: \d+\.\d+/, "ttDSlink", DSROD],
         [/☀️ Merkur: \d+\.\d+/, "ttMBlink", MBROD],
+        [/🟢 Unibet: \d+\.\d+/, "ttUBlink", UBROD],
       ].forEach(function (x) {
         var l = x[0].exec(txt),
           u = id && kampSti(x[1], id[1]);
@@ -2460,6 +2479,7 @@
       if (!r.fik)
         return [
           (m.ds ? [kn("Danske Spil " + m.ds.toFixed(2), "od-ds")] : []).concat(m.mb ? kn("Merkur " + m.mb.toFixed(2), "od-mb") : []),
+          m.ub ? [kn("Unibet " + m.ub.toFixed(2), "od-ub")] : [],
           [kn("✏️ Skriv odds", "skriv"), kn("↩︎ Ret", "ret")],
         ].filter(function (x) {
           return x.length;
@@ -2653,6 +2673,7 @@
         else if (d.slice(0, 2) === "p-") ny.plus = +d.slice(2);
         else if (d === "od-ds") ny.fik = m.ds;
         else if (d === "od-mb") ny.fik = m.mb;
+        else if (d === "od-ub") ny.fik = m.ub;
         // "Samme odds" fra foer 9.25 var Sofascores pris
         else if (d === "same") d = "skriv";
         // knapper kan vaere trykket paa en besked, den anden computer sendte: udfyld det, tastaturet allerede viser
@@ -2859,9 +2880,7 @@
       var brug = Object.keys(BOG).filter(function (n) {
           return BOG[n].liga[s.type] && document.documentElement.dataset[BOG[n].flag] === "1";
         }),
-        navne = brug.map(function (n) {
-          return n === "ds" ? "Danske Spil" : "Merkur";
-        });
+        navne = brug.map(bogNavn);
       if (!brug.length) return "Scriptet, der læser odds, kører ikke på computeren";
       // under 20 sekunder gamle odds laeses ikke igen
       var frisk = function (n) {
@@ -2887,9 +2906,7 @@
               .filter(function (n) {
                 return (LS_get(BOG[n].gemt, null) || { at: 0 }).at < start - 2e4;
               })
-              .map(function (n) {
-                return n === "ds" ? "Danske Spil" : "Merkur";
-              }),
+              .map(bogNavn),
             kl = R(Date.now() / 1e3),
             nyeste = (friske[m.k + "|" + m.navn] || f).s;
           return retSpil(
@@ -2898,7 +2915,7 @@
             spilTekst(
               nyeste,
               (nede.length < brug.length ? "🔄 " + (bedstPris(nyeste) ? "Odds læst kl. " : "Ingen odds endnu, søgt kl. ") + kl + "\n" : "") +
-                (nede.length ? "⚠️ " + nede.join(" og ") + " kunne ikke læses kl. " + kl + "\n" : ""),
+                (nede.length ? "⚠️ " + opregn(nede) + " kunne ikke læses kl. " + kl + "\n" : ""),
             ),
           );
         })
@@ -2906,11 +2923,11 @@
         .then(function () {
           delete soeger[m.k];
         });
-      return "🔄 Søger hos " + navne.join(" og ") + ". Beskeden bliver rettet om lidt";
+      return "🔄 Søger hos " + opregn(navne) + ". Beskeden bliver rettet om lidt";
     }
     // Den bedste pris hos de sider, vi laeser. 0: ingen odds
     function bedstPris(s) {
-      return Math.max(bogOdds(BOG.ds, s) || 0, merkur(s) || 0);
+      return Math.max(bogOdds(BOG.ds, s) || 0, merkur(s) || 0, unibet(s) || 0);
     }
     // Har Philip endnu ikke set en pris over minimum paa et spil, der stadig kan spilles?
     function manglerPris(s) {
@@ -2924,7 +2941,7 @@
       if (r.svar === "ja" || r.grund === "n" || !vises(s) || regelPause(s.type) || s.e.t - Date.now() / 1e3 < PAAMIND + 75) return false;
       return !Object.keys(S).some(function (mid) {
         var m = laesBesked(S[mid].t);
-        return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0) >= min;
+        return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.ub || 0) >= min;
       });
     }
     // Er prisen kommet over minimum siden beskeden, kommer der een ny besked. En rettelse er stille og bliver ikke set
@@ -3930,7 +3947,11 @@
     var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", E32: "TE", E31: "TE", EK: "TE" };
     // Kampens side, som den stod paa siden med odds
     function linkGem(noegle, id, u) {
-      u = (noegle === "ttMBlink" ? /^\/da(\/event\/63\/[\w\/.%-]*)$/ : /^(\/oddset\/sports\/event\/\d+\/[\w\/.%-]*)$/).exec(u || "");
+      u = {
+        ttMBlink: /^\/da(\/event\/63\/[\w\/.%-]*)$/,
+        ttUBlink: /^(\/betting\/sports\/event\/\d+)$/,
+        ttDSlink: /^(\/oddset\/sports\/event\/\d+\/[\w\/.%-]*)$/,
+      }[noegle].exec(u || "");
       if (!u) return;
       var L = LS_get(noegle, {});
       Object.keys(L).forEach(function (n) {
@@ -3941,16 +3962,37 @@
     }
     var ALLELIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE" }, DSLIGA),
       BOG = {
-        ds: { liga: DSLIGA, gemt: "ttDS", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
+        ds: { liga: DSLIGA, gemt: "ttDS", link: "ttDSlink", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
       },
       MB = { cze: /LP|TC/, pol: /TE/, int: /SE/ }; // Merkur Bets har en side pr. land
-    Object.keys(MB).forEach(function (land) {
-      var liga = {};
-      Object.keys(ALLELIGA).forEach(function (t) {
-        if (MB[land].test(ALLELIGA[t])) liga[t] = ALLELIGA[t];
+    [
+      ["mb", "MB", MB],
+      ["ub", "UB", { cze: /LP/, pol: /TE/ }], // Unibet har en side pr. liga
+    ].forEach(function (x) {
+      Object.keys(x[2]).forEach(function (land) {
+        var liga = {},
+          tt = "tt" + x[1];
+        Object.keys(ALLELIGA).forEach(function (t) {
+          if (x[2][land].test(ALLELIGA[t])) liga[t] = ALLELIGA[t];
+        });
+        BOG[x[0] + land] = {
+          liga: liga,
+          gemt: tt + land,
+          link: tt + "link",
+          flag: "tt" + x[0],
+          hent: tt + "hent" + land,
+          klar: tt + "klar" + land,
+          spurgt: 0,
+        };
       });
-      BOG["mb" + land] = { liga: liga, gemt: "ttMB" + land, flag: "ttmb", hent: "ttMBhent" + land, klar: "ttMBklar" + land, spurgt: 0 };
     });
+    function bogNavn(n) {
+      return n === "ds" ? "Danske Spil" : n.indexOf("ub") === 0 ? "Unibet" : "Merkur";
+    }
+    // "a, b og c"
+    function opregn(L) {
+      return L.length < 2 ? L.join("") : L.slice(0, -1).join(", ") + " og " + L[L.length - 1];
+    }
     function bogOdds(b, s) {
       var D = LS_get(b.gemt, null),
         l = b.liga[s.type];
@@ -3970,11 +4012,14 @@
         loest = 1; // foerst nu maa der vaere en slaafejl i navnet
         D.kampe.forEach(find);
       }
-      if (fund.length === 1 && fund[0][1]) linkGem(b === BOG.ds ? "ttDSlink" : "ttMBlink", s.e.id, fund[0][1]);
+      if (fund.length === 1 && fund[0][1]) linkGem(b.link, s.e.id, fund[0][1]);
       return fund.length === 1 ? fund[0][0] : null; // hellere ingen odds end en forkert kamps
     }
     function merkur(s) {
       return bogOdds(BOG.mbcze, s) || bogOdds(BOG.mbpol, s) || bogOdds(BOG.mbint, s);
+    }
+    function unibet(s) {
+      return bogOdds(BOG.ubcze, s) || bogOdds(BOG.ubpol, s);
     }
     function unitsVed(pris, trin) {
       var u = 0;
@@ -4069,13 +4114,18 @@
       var L = [
           ["🇩🇰 Danske Spil: ", bogOdds(BOG.ds, s)],
           ["☀️ Merkur: ", merkur(s)],
+          ["🟢 Unibet: ", unibet(s)],
         ].filter(function (x) {
           return x[1];
         }),
-        top = L.length > 1 && L[0][1] !== L[1][1] ? Math.max(L[0][1], L[1][1]) : 0,
+        priser = L.map(function (x) {
+          return x[1];
+        }),
+        top = Math.max.apply(null, priser) > Math.min.apply(null, priser) ? Math.max.apply(null, priser) : 0,
         mangler = [];
       if (BOG.ds.venter && BOG.ds.liga[s.type] && !bogOdds(BOG.ds, s)) mangler.push("Danske Spil");
       if (bogVenter("mb", s.type) && !merkur(s)) mangler.push("Merkur");
+      if (bogVenter("ub", s.type) && !unibet(s)) mangler.push("Unibet");
       var ud = L.map(function (x) {
         var u = unitsVed(x[1], trin);
         return x[0] + x[1].toFixed(2) + (u ? " (" + u + "u)" : " (for lavt)") + (u && x[1] === top ? " ⭐" : "");
@@ -4087,16 +4137,16 @@
           linje = plusLinje(s, trin, hcp, bedst);
         return linje ? ud.concat(linje) : ud;
       }
-      return ud.concat("⏳ Henter odds fra " + mangler.join(" og ") + "…");
+      return ud.concat("⏳ Henter odds fra " + opregn(mangler) + "…");
     }
     // Priserne gemmes med spillet, saa bookmakerne kan sammenlignes bagefter
     function gemPriser(s, x) {
-      var ny = { ds: bogOdds(BOG.ds, s), mb: merkur(s) },
-        foer = JSON.stringify([x.ds, x.mb]);
+      var ny = { ds: bogOdds(BOG.ds, s), mb: merkur(s), ub: unibet(s) },
+        foer = JSON.stringify([x.ds, x.mb, x.ub]);
       Object.keys(ny).forEach(function (n) {
         if (ny[n]) x[n] = ny[n];
       });
-      return JSON.stringify([x.ds, x.mb]) !== foer;
+      return JSON.stringify([x.ds, x.mb, x.ub]) !== foer;
     }
     // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder (1u fra 1.60, 2u fra 1.75)". Sofascores odds staar ikke i beskeden, for dem kan
     // man ikke spille paa. De gemmes kun med spillet (gemSpil)
@@ -4472,7 +4522,7 @@
                   klar = function () {
                     return [raa[0], raa[1], raa[2], lpFaerdig(lpRet(lpNye(raa[3])))].map(udenSpoegelser);
                   };
-                // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Merkur), regnes
+                // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Merkur, Unibet), regnes
                 // der igen, og beskederne rettes. Sofascore spoerges ikke igen imens
                 var koe = Promise.resolve(),
                   vent = function (svar) {
