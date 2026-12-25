@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.18.0
+// @version      9.19.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -630,7 +630,8 @@
       LH: "Liga Pro Ⓔ",
     };
     // Regler, der ikke giver overskud paa de rettede tal (24/12 2026). De taelles i resultatlisten, men giver ingen besked.
-    var KUN_TAEL = { LS: 1, S5: 1 };
+    // Setka ③ (SR32) er sat paa pause 25/12 2026, fordi den aldrig er maalt med rigtige odds.
+    var KUN_TAEL = { LS: 1, S5: 1, SR32: 1 };
     function vises(s) {
       return !KUN_TAEL[s.type];
     }
@@ -659,13 +660,20 @@
       if (!h || !h.p) return null;
       return h.p[s.pickHome ? s.e.a : s.e.h] || 0;
     }
-    function r1Units(s) {
+    // Kampvinder i R1, hoejeste trin foerst. Uden historik eller liste er spillet et almindeligt R1
+    function r1Trin(s) {
       var x = r1Data(s);
-      return x && x[2] ? 4 : 3; // uden historik eller liste er spillet et almindeligt R1
+      return x && x[2]
+        ? [[1.5, 4]]
+        : [
+            [2, 4],
+            [1.6, 3],
+          ];
     }
     // Mod en almindelig modstander giver R1 under 1,60 ca. 0 i ROI paa de rettede tal; mod en staerk historik ca. +26 %
     function r1Min(s) {
-      return r1Units(s) === 4 ? 1.5 : 1.6;
+      var k = r1Trin(s);
+      return k[k.length - 1][0];
     }
     function r1Historik(s) {
       var x = r1Data(s),
@@ -2079,7 +2087,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.18.0",
+      t = "9.19.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2252,8 +2260,18 @@
               [1.85, 1],
             ],
           },
-          G02: { trin: [[1.5, 1]] },
-          G21: { trin: [[1.75, 1]] },
+          G02: {
+            trin: [
+              [1.8, 2],
+              [1.5, 1],
+            ],
+          },
+          G21: {
+            trin: [
+              [1.8, 2],
+              [1.75, 1],
+            ],
+          },
           R2X: { off: !0, msg: "spil ikke: din R2-spiller er selv opgiver som 2-0 (−6 % ROI uden for stikprøven)" },
           S5: { trin: [[1.55, 1]] },
           SR32: { trin: [[1.95, 1]] },
@@ -2265,7 +2283,13 @@
             ],
             hcp: 2.15,
           },
-          LS5: { trin: [[1.65, 1]], hcp: 2.15 },
+          LS5: {
+            trin: [
+              [2, 2],
+              [1.65, 1],
+            ],
+            hcp: 2.15,
+          },
           LR30: { trin: [[1.9, 1]] },
           LH: { trin: [[1.4, 1]] },
         },
@@ -2277,7 +2301,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.18.0)",
+          "TT-scanner kører (v9.19.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -3134,7 +3158,6 @@
         q = e,
         i = e.o,
         r = o[e.type],
-        r1u = r1Units(e),
         a = "R1" === e.type ? " | " + E(r1Historik(e)) : "",
         l = i && i.pre ? (e.pickHome ? i.pre[0] : i.pre[1]) : null;
       if ((l && (a += " | før kamp: <b>" + l + "</b> (min. " + ("R1" === e.type ? r1Min(e) : r.kamp) + ")"), "inprogress" !== n.st))
@@ -3145,11 +3168,13 @@
             var n = m[e];
             if (n.off) return '<b style="color:#9ca3af">' + (n.msg || "spil ikke (ingen fordel med rigtige odds)") + "</b>";
             if ("R1" === e) {
-              var i = r1u + " units moneyline + 1 unit −1,5 sæt";
+              var i = r1Trin(q).find(function (x) {
+                return t >= x[0];
+              });
               return null == t
-                ? "tjek odds: moneyline ≥" + r1Min(q).toFixed(2) + " → <b>" + i + "</b>"
-                : t >= r1Min(q)
-                  ? '<b style="color:#34d399">' + i + "</b>"
+                ? "tjek odds: <b>" + trinTekst(r1Trin(q)) + " + 1 unit −1,5 sæt</b>"
+                : i
+                  ? '<b style="color:#34d399">' + enh(i[1]) + " moneyline + 1 unit −1,5 sæt</b>"
                   : '<b style="color:#f87171">spil ikke (moneyline under ' + r1Min(q).toFixed(2) + ")</b>";
             }
             if (null == t) return "tjek odds: <b>" + trinTekst(n.trin) + saetTekst(n) + "</b>";
@@ -3268,7 +3293,7 @@
     function indsats(t, s) {
       var n = m[t];
       return "R1" === t
-        ? r1Historik(s) + " | " + r1Units(s) + " units moneyline (min. " + r1Min(s).toFixed(2) + ") + 1 unit −1,5 sæt"
+        ? r1Historik(s) + " | " + trinTekst(r1Trin(s)) + " + 1 unit −1,5 sæt"
         : "EK" === t
           ? "Odds under " + mindste(t).toFixed(2) + ": spil ikke. " + trinTekst(n.trin)
           : trinTekst(n.trin) + saetTekst(n);
@@ -3484,7 +3509,7 @@
     // Spillet i Telegram-beskeden, fx "👉 Jonas B. vinder @ 1.55 (3u)" og "Min. odds: 1.50 (3u)"
     function trappe(t, s) {
       var n = m[t],
-        trin = ("R1" === t ? [[r1Min(s), r1Units(s)]] : n.trin).slice().reverse(),
+        trin = ("R1" === t ? r1Trin(s) : n.trin).slice().reverse(),
         od = oddsFor(s),
         nu = 0;
       trin.forEach(function (x) {
@@ -3622,7 +3647,7 @@
                                 " er selv opgiver som 2-0: <b>SPIL IKKE</b> (24 spil: 50 % vundet, −6 % ROI – lille datasæt, men han har tidligere slappet af som 2-0)</div>");
                         }),
                       p.length &&
-                        ((e += '<div style="margin:8px 0 2px;font-weight:600;color:#fbbf24">TT Cup – opgivere (nye spil, 1 unit)</div>'),
+                        ((e += '<div style="margin:8px 0 2px;font-weight:600;color:#fbbf24">TT Cup – opgivere (nye spil, 1 unit, 2 units fra 1,80)</div>'),
                         p
                           .sort(function (e, t) {
                             return e.e.t - t.e.t;
@@ -3699,7 +3724,7 @@
                                 " – kun til info, spil ikke (−2,5 % ROI med rigtige odds)</div>");
                         }),
                       (e +=
-                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: ③ omkamp efter 3-2 → taberen fra første møde (min. 1,95)</div>'),
+                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – på pause</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">③ omkamp efter 3-2 tælles, men sendes ikke, før vi har målt den med rigtige odds</div>'),
                       c.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
                     var n = { S5: "②", SR32: "③" };
                     (c
@@ -3727,7 +3752,7 @@
                           "</div>";
                       }),
                       (e +=
-                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Czech Liga Pro – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: Ⓑ 1-1 mod 0-2 → 1-1 (2U ≥1,75 / 1U ≥1,60, + 1U −1,5 sæt ≥2,15) · Ⓒ 5-mandspulje 2-1 mod 0-3 → 2-1 (1U ≥1,65 + 1U −1,5 sæt ≥2,15) · Ⓓ omkamp efter 3-0 → vinderen igen (1U ≥1,90) · Ⓔ hjemmespiller med 3-4 kampe i dag mod en uden (1U ≥1,40)</div>'),
+                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Czech Liga Pro – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: Ⓑ 1-1 mod 0-2 → 1-1 (2U ≥1,75 / 1U ≥1,60, + 1U −1,5 sæt ≥2,15) · Ⓒ 5-mandspulje 2-1 mod 0-3 → 2-1 (2U ≥2,00 / 1U ≥1,65, + 1U −1,5 sæt ≥2,15) · Ⓓ omkamp efter 3-0 → vinderen igen (1U ≥1,90) · Ⓔ hjemmespiller med 3-4 kampe i dag mod en uden (1U ≥1,40)</div>'),
                       f.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
                     var i = { LS: "Ⓐ", LR1: "Ⓑ", LS5: "Ⓒ", LR30: "Ⓓ", LH: "Ⓔ" };
                     (f
@@ -3754,7 +3779,7 @@
                           "</div>";
                       }),
                       (e +=
-                        '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline fra 1,50 mod modstandere, der taber oftere end ventet i R1, ellers 3 units fra 1,60, + 1 unit −1,5 sæt. R2 (fra 2,00): 2 units + 1 unit −1,5 sæt. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1. TT Elite E32: 1 unit (1,80–1,99) / 2 units (≥2,00). TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,80) og 2-2 (≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver. TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Spil, du ikke har svaret 👍 til, meldes igen 2 min. før start. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder og Sofascores data. ⏸ = reglen er sat på pause, fordi vinderprocenten er sprunget.</div>'),
+                        '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline fra 1,50 mod modstandere, der taber oftere end ventet i R1, ellers 3 units fra 1,60 og 4 units fra 2,00, + 1 unit −1,5 sæt. R2 (fra 2,00): 2 units + 1 unit −1,5 sæt. Opgivere: 1 unit, 2 units fra 1,80. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1, 2 + 1 fra 2,00. TT Elite E32: 1 unit (1,80–1,99) / 2 units (≥2,00). TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,80) og 2-2 (≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver. TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Spil, du ikke har svaret 👍 til, meldes igen 2 min. før start. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder og Sofascores data. ⏸ = reglen er sat på pause, fordi vinderprocenten er sprunget.</div>'),
                       (document.getElementById("tt9-body").innerHTML = e));
                     var r = {
                       R1: "R1",
