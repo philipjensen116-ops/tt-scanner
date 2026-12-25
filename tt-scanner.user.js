@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.23.0
+// @version      9.24.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -1152,7 +1152,10 @@
         if (s.e.st !== "notstarted") return;
         var priser = gemPriser(s, x),
           nyOd = od && !(x.odSidst && x.odSidst.join() === od.join());
-        if (!priser && !nyOd) return;
+        var skift = x.hn !== s.e.hn || x.an !== s.e.an;
+        if (!priser && !nyOd && !skift) return;
+        x.hn = s.e.hn;
+        x.an = s.e.an;
         if (nyOd) x.odSidst = od;
       } else {
         x = {
@@ -2090,7 +2093,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.23.0",
+      t = "9.24.0",
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2304,7 +2307,7 @@
           v = JSON.parse(localStorage.getItem("ttHeartbeat") || "null");
         } catch (e) {}
         b(
-          "TT-scanner kører (v9.23.0)",
+          "TT-scanner kører (v9.24.0)",
           "Du får besked her ved nye spil før kamp. Hold computeren og fanen åben." +
             (v && v.t && Date.now() - v.t > 3e5
               ? " Forrige scanner kørte sidst kl. " +
@@ -2527,7 +2530,7 @@
         .reduce(function (foer, x) {
           return foer.then(function () {
             var r = svarOpdater(x.m, x.felter);
-            return tg("editMessageText", {
+            return retTekst({
               chat_id: String(c.chat),
               message_id: String(x.mid),
               text: x.txt,
@@ -2549,6 +2552,13 @@
       var c = g();
       return fetch("https://api.telegram.org/bot" + c.token + "/" + metode, { method: "POST", body: new URLSearchParams(felter) }).then(function (r) {
         return r.json();
+      });
+    }
+    // Teksten er vigtigere end linkene: afviser Telegram dem, rettes beskeden uden
+    function retTekst(felter) {
+      return tg("editMessageText", felter).then(function (r) {
+        if (!r || r.ok || r.error_code !== 400 || felter.entities === "[]") return r;
+        return tg("editMessageText", Object.assign({}, felter, { entities: "[]" }));
       });
     }
     function visTastatur(msg, m, r) {
@@ -2715,6 +2725,74 @@
           vent ? setTimeout(lyt, vent) : lyt();
         });
     }
+    // Beskeder, Telegram endnu ikke har svaret paa. Foerst derefter kendes deres id, saa de kan rettes
+    var undervejs = [];
+    function alleSendt() {
+      var U = undervejs;
+      undervejs = [];
+      return hoejst(8e3, Promise.all(U));
+    }
+    // Svarer Telegram ikke, maa scanneren ikke gaa i staa
+    function hoejst(ms, p) {
+      return Promise.race([
+        p,
+        new Promise(function (ok) {
+          setTimeout(ok, ms);
+        }),
+      ]);
+    }
+    // 9.24: retter beskeder med "⏳", naar odds eller tjekket af modstanderen er kommet. "iDag" er spillene fra denne runde.
+    // Rettelser er stille, saa "❌ Spil ikke" kommer altid ogsaa som ny besked (modstanderSkift).
+    function opdater(iDag, faerdig) {
+      var c = g(),
+        S = LS_get("ttBesk", {}),
+        svar = LS_get("ttSvar", {}),
+        uden = function (t) {
+          return t.replace(/\n⏳ [^\n]*/g, "");
+        };
+      return hoejst(
+        8e3,
+        Promise.all(
+          Object.keys(c ? S : {}).map(function (mid) {
+            var t = S[mid].t,
+              m = t.indexOf("\n⏳ ") > 0 && laesBesked(t);
+            if (!m) return;
+            var f = iDag[m.k + "|" + m.navn],
+              i = t.search(/\n[^\n]+ – [^\n]+\n/),
+              ny = t;
+            if (sendt("nej|" + m.k)) ny = uden(t.replace(/\n⏳ Modstanderen[^\n]*/, "\n❌ Spil ikke, modstanderen er skiftet ud"));
+            else if (f && f.pick === m.pick && i > 0) ny = t.slice(0, i) + f.tekst;
+            else if (faerdig) ny = uden(t);
+            if (ny === t) return;
+            return retTekst({
+              chat_id: String(c.chat),
+              message_id: String(mid),
+              text: ny,
+              entities: entiteter(ny),
+              disable_web_page_preview: "true",
+              reply_markup: JSON.stringify({ inline_keyboard: tastatur(laesBesked(ny) || m, svar[m.k] || {}) }),
+            })
+              .then(function (r) {
+                // 400: slettet eller allerede rettet. Alt andet proeves igen ved naeste scanning
+                if (!r || (!r.ok && r.error_code !== 400)) return;
+                var N = LS_get("ttBesk", {});
+                if (!N[mid]) return;
+                N[mid].t = ny;
+                LS_set("ttBesk", N);
+                // ttFart: sekunder fra beskeden kom, til den var faerdig. Saa lang tid ventede den foer 9.24
+                if (ny.indexOf("\n⏳ ") < 0)
+                  LS_set(
+                    "ttFart",
+                    LS_get("ttFart", [])
+                      .concat([[m.k, Math.round((Date.now() - N[mid].at) / 100) / 10]])
+                      .slice(-100),
+                  );
+              })
+              .catch(function () {});
+          }),
+        ),
+      );
+    }
     function y() {
       var e = document.getElementById("tt9-tg");
       e && (e.innerHTML = g() ? '📱 Telegram: <b style="color:#34d399">aktiv</b>' : '📱 Telegram: <b style="color:#fbbf24">ikke sat op</b>');
@@ -2724,7 +2802,7 @@
       if (n)
         try {
           (function proev(nr) {
-            k(n, e, t, stille, knapper)
+            var vej = k(n, e, t, stille, knapper)
               .then(function (r) {
                 if (r && r.ok && knapper) beskedHusk(e + "\n" + t, r.result && r.result.message_id);
                 // 429/5xx er midlertidigt. Andre afvisninger, fx forkert token, hjaelper det ikke at gentage.
@@ -2734,6 +2812,7 @@
                 if (nr < 3) setTimeout(proev, Math.max(5e3 * nr, 1e3 * ((r && r.parameters && r.parameters.retry_after) || 0)), nr + 1);
                 else if (fejlet) fejlet();
               });
+            undervejs.push(vej);
           })(1);
         } catch (e) {}
       else {
@@ -3417,12 +3496,13 @@
     }
     // Spoerger, naar der er et nyt spil i Liga Pro, og igen hvert 5. minut det sidste kvarter samt lige foer paamindelsen.
     // Ogsaa naar en spiller med afbud staar til en kamp den naeste time: reserven kan give et spil, Sofascore ikke viser
-    var lpSpurgt = 0;
+    var lpSpurgt = 0,
+      lpVenter = false;
     function lpHent(ligaer) {
       var nu = Date.now(),
         P = LS_get("ttLP", null),
         alder = P ? nu - P.at : 1 / 0;
-      if (document.documentElement.dataset.ttlp !== "1" || nu - lpSpurgt < 5e4) return Promise.resolve();
+      if (document.documentElement.dataset.ttlp !== "1" || nu - lpSpurgt < 5e4) return null;
       var q = classify(ligaer),
         L = {};
       q.c.concat(q.f).forEach(function (s) {
@@ -3436,7 +3516,7 @@
           if (e.st === "notstarted" && om > 0 && om < 3600 && !e.skift && afbud(e, ligaer[3], aflysteKampe()).length) L[e.id] = e;
         });
       var ids = Object.keys(L);
-      if (!ids.length) return Promise.resolve();
+      if (!ids.length) return null;
       lpSpurgt = nu;
       LS_set(
         "ttLPsp",
@@ -3444,10 +3524,13 @@
           return { t: L[id].t, n: [L[id].hn, L[id].an] };
         }),
       );
+      lpVenter = true;
       return new Promise(function (ok) {
         document.addEventListener("ttLPklar", ok, { once: true });
         setTimeout(ok, 2e4);
         document.dispatchEvent(new Event("ttLPhent"));
+      }).then(function () {
+        lpVenter = false;
       });
     }
     // Linjen i beskeden om modstanderen
@@ -3455,6 +3538,7 @@
       if (DSLIGA[s.type] !== "LP") return afbudLinje(s.e);
       if (s.e.skift) return "🔁 " + s.e.skift.til + " spiller i stedet for " + s.e.skift.fra + " · reglen holder stadig\n";
       var m = lpMatch(s.e);
+      if (lpVenter && !(m && m.ok)) return "⏳ Modstanderen bliver tjekket hos Liga Pro, vent et øjeblik\n";
       return m && m.ok ? "✅ Modstander tjekket hos Liga Pro\n" : "⚠️ Modstanderen kunne ikke bekræftes hos Liga Pro\n" + afbudLinje(s.e);
     }
     // Skifter modstanderen, efter beskeden er sendt, kommer der en ny dom. "iDag" er spillene fra denne scanning
@@ -3486,7 +3570,9 @@
         var f = iDag[m.k + "|" + m.navn],
           n = "sk|" + m.k + "|" + ny[0];
         if (sendt(n)) return;
-        if (f && f.pick === m.pick) j(n, "🏓 " + m.navn + " · kl. " + R(e.t) + " 🔁 ny modstander", f.tekst);
+        // ventede beskeden paa tjekket, rettes den i stedet (opdater)
+        if (f && f.pick === m.pick && S[mid].t.indexOf("\n⏳ Modstanderen") > 0) husk(n);
+        else if (f && f.pick === m.pick) j(n, "🏓 " + m.navn + " · kl. " + R(e.t) + " 🔁 ny modstander", f.tekst);
         else {
           husk("nej|" + m.k);
           j(
@@ -3555,13 +3641,13 @@
       });
       return u;
     }
-    // Er der et nyt spil (eller snart en paamindelse) i bogens ligaer, bedes tt-danskespil.user.js om friske odds, og
-    // beskeden venter paa dem, dog hoejst 20 sek. Uden det script, eller hvis siden ikke svarer, sendes den som foer.
+    // Er der et nyt spil (eller snart en paamindelse) i bogens ligaer, bedes tt-danskespil.user.js om friske odds. Beskeden
+    // sendes imens og rettes, naar svaret kommer, dog hoejst 20 sek. efter. Giver null, naar der ikke er noget at hente
     function bogHent(b, L) {
       var D = LS_get(b.gemt, null),
         svar = LS_get("ttSvar", {}),
         nu = Date.now();
-      if (document.documentElement.dataset[b.flag] !== "1" || nu - b.spurgt < 5e4 || (D && nu - D.at < 9e4)) return Promise.resolve();
+      if (document.documentElement.dataset[b.flag] !== "1" || nu - b.spurgt < 5e4 || (D && nu - D.at < 9e4)) return null;
       var brug = L.some(function (s) {
         if (!b.liga[s.type] || "notstarted" !== s.e.st || !vises(s) || regelPause(s.type)) return false;
         if (!sendt("ny|" + s.e.id + "|" + s.type)) return true;
@@ -3569,12 +3655,21 @@
           r = svar[s.e.id] || {};
         return om > PAAMIND - 15 && om <= PAAMIND + 75 && r.svar !== "ja" && r.grund !== "n";
       });
-      if (!brug) return Promise.resolve();
+      if (!brug) return null;
       b.spurgt = nu;
+      b.venter = true;
       return new Promise(function (ok) {
         document.addEventListener(b.klar, ok, { once: true });
         setTimeout(ok, 2e4);
         document.dispatchEvent(new Event(b.hent));
+      }).then(function () {
+        b.venter = false;
+      });
+    }
+    // Ventes der paa odds? "navn" er starten paa bogens navn i BOG, og "type" er reglen
+    function bogVenter(navn, type) {
+      return Object.keys(BOG).some(function (n) {
+        return BOG[n].venter && (!navn || n.indexOf(navn) === 0) && (!type || BOG[n].liga[type]);
       });
     }
     // En linje for hver bookmaker med units efter trappen. ⭐ er den bedste pris, hvis den er over reglens minimum
@@ -3585,11 +3680,15 @@
         ].filter(function (x) {
           return x[1];
         }),
-        top = L.length > 1 && L[0][1] !== L[1][1] ? Math.max(L[0][1], L[1][1]) : 0;
-      return L.map(function (x) {
+        top = L.length > 1 && L[0][1] !== L[1][1] ? Math.max(L[0][1], L[1][1]) : 0,
+        mangler = [];
+      if (BOG.ds.venter && BOG.ds.liga[s.type] && !bogOdds(BOG.ds, s)) mangler.push("Danske Spil");
+      if (bogVenter("mb", s.type) && !merkur(s)) mangler.push("Merkur");
+      var ud = L.map(function (x) {
         var u = unitsVed(x[1], trin);
         return x[0] + x[1].toFixed(2) + (u ? " (" + u + "u)" : " (for lavt)") + (u && x[1] === top ? " ⭐" : "");
       });
+      return mangler.length ? ud.concat("⏳ Henter odds fra " + mangler.join(" og ") + "…") : ud;
     }
     // Priserne gemmes med spillet, saa bookmakerne kan sammenlignes bagefter
     function gemPriser(s, x) {
@@ -3643,6 +3742,293 @@
       // −1,5 saet kan vaere spillet, selv om kampvinder-oddset er lidt for lavt
       return m[t].hcp && !m[t].sammen ? Math.min(k[k.length - 1][0], 1.5) : k ? k[k.length - 1][0] : 1.5;
     }
+    // Regner reglerne, tegner panelet og sender nye spil. Giver de svar, der stadig ventes paa
+    function runde(e, foerste) {
+      var svar = [];
+      LIG = e;
+      var q = classify(e),
+        d = q.d,
+        u = q.u,
+        p = q.p,
+        c = q.c,
+        f = q.f,
+        b = q.b,
+        S = d.concat(b, p, c, f).map(function (e) {
+          return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
+            e.o = e.e.skift ? null : t; // Sofascores odds hoerer til den gamle modstander
+          });
+        });
+      return Promise.all(S)
+        .then(function () {
+          // ogsaa i de senere runder: en reserve i Liga Pro kan give et nyt spil
+          var L = d.concat(b, p, c, f);
+          svar = Object.keys(BOG)
+            .map(function (n) {
+              return bogHent(BOG[n], L);
+            })
+            .concat(foerste ? lpHent(e) : null)
+            .filter(Boolean);
+        })
+        .then(function () {
+          // de skjulte regler gemmes, men er hverken i panelet eller i beskederne
+          try {
+            c.concat(f).forEach(function (s) {
+              if (!vises(s) && ("notstarted" === s.e.st || ligeStartet(s))) gemSpil(s, LIG);
+            });
+          } catch (x) {
+            fejlet(x);
+          }
+          c = c.filter(vises);
+          f = f.filter(vises);
+          var e = '<div style="margin:6px 0 4px;font-weight:600;color:#93c5fd">TT Cup – sidste puljerunde</div>';
+          (d.length || (e += '<div style="opacity:.75">Ingen R1/R2-kampe lige nu.</div>'),
+            d
+              .sort(function (e, t) {
+                return e.e.t - t.e.t;
+              })
+              .forEach(function (t) {
+                "R2X" !== t.type
+                  ? (e +=
+                      '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                      R(t.e.t) +
+                      "</b> " +
+                      E(t.e.hn) +
+                      " – " +
+                      E(t.e.an) +
+                      '<br><span style="color:#34d399">' +
+                      t.type +
+                      " (" +
+                      t.why +
+                      "): SPIL " +
+                      E(t.pick) +
+                      "</span>" +
+                      (t.giver ? ' <b style="color:#fbbf24">★ modstander ' + E(t.giver) + " er opgiver – ekstra stærk</b>" : "") +
+                      N(t, "TT Cup " + t.type) +
+                      ("R1" === t.type ? "" : " | R2: maks 3 units i alt") +
+                      x(t) +
+                      "</div>")
+                  : (e +=
+                      '<div style="padding:6px 0;border-top:1px solid #374151;opacity:.6"><b>' +
+                      R(t.e.t) +
+                      "</b> " +
+                      E(t.e.hn) +
+                      " – " +
+                      E(t.e.an) +
+                      "<br>R2 (begge 2-0), men " +
+                      E(t.e.an) +
+                      " er selv opgiver som 2-0: <b>SPIL IKKE</b> (24 spil: 50 % vundet, −6 % ROI – lille datasæt, men han har tidligere slappet af som 2-0)</div>");
+              }),
+            p.length &&
+              ((e += '<div style="margin:8px 0 2px;font-weight:600;color:#fbbf24">TT Cup – opgivere (nye spil, 1 unit, 2 units fra 1,80)</div>'),
+              p
+                .sort(function (e, t) {
+                  return e.e.t - t.e.t;
+                })
+                .forEach(function (t) {
+                  e +=
+                    '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                    R(t.e.t) +
+                    "</b> " +
+                    E(t.e.hn) +
+                    " – " +
+                    E(t.e.an) +
+                    '<br><span style="color:#34d399">' +
+                    E(t.why) +
+                    ": SPIL " +
+                    E(t.pick) +
+                    "</span>" +
+                    N(t, "TT Cup opgiver") +
+                    x(t) +
+                    "</div>";
+                })),
+            u.length &&
+              (e +=
+                '<div style="margin-top:6px;opacity:.75">Afventer runde 2: ' +
+                u
+                  .sort(function (e, t) {
+                    return e.e.t - t.e.t;
+                  })
+                  .map(function (e) {
+                    return R(e.e.t) + " " + E(e.e.hn) + "–" + E(e.e.an) + " (kamp 4 kl. " + R(e.m4.t) + ")";
+                  })
+                  .join("; ") +
+                "</div>"),
+            (e += '<div style="margin:10px 0 4px;font-weight:600;color:#93c5fd">TT Elite – omkampe</div>'),
+            b.length || (e += '<div style="opacity:.75">Ingen situationer de næste 3 timer.</div>'),
+            b
+              .sort(function (e, t) {
+                return e.e.t - t.e.t;
+              })
+              .forEach(function (t) {
+                "E31" !== t.type
+                  ? (e +=
+                      '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                      R(t.e.t) +
+                      "</b> " +
+                      E(t.e.hn) +
+                      " – " +
+                      E(t.e.an) +
+                      '<br><span style="color:#34d399">' +
+                      ("EK" === t.type ? "②" : "E32") +
+                      ": omkamp efter 3-2 (" +
+                      E(t.firstTxt) +
+                      ("EK" === t.type ? "), taberen har haft kortest pause: SPIL " : "), taberen har haft 2 kampe kortere pause: SPIL ") +
+                      E(t.pick) +
+                      "</span> | min. odds " +
+                      o[t.type].kamp +
+                      (t.o && t.o.pre ? "" : " (tjek odds hos din bookmaker)") +
+                      N(t, "TT Elite") +
+                      ("EK" === t.type ? "" : " | alternativt 1. sæt ved ≥" + o.E32.s1.toFixed(2)) +
+                      " | kun før kamp, ingen live-spil" +
+                      x(t) +
+                      "</div>")
+                  : (e +=
+                      '<div style="padding:6px 0;border-top:1px solid #374151;opacity:.55"><b>' +
+                      R(t.e.t) +
+                      "</b> " +
+                      E(t.e.hn) +
+                      " – " +
+                      E(t.e.an) +
+                      "<br>E31 (omkamp efter 3-1, " +
+                      E(t.firstTxt) +
+                      "): " +
+                      E(t.pick) +
+                      " – kun til info, spil ikke (−2,5 % ROI med rigtige odds)</div>");
+              }),
+            (e +=
+              '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: ③ omkamp efter 3-2 → taberen fra første møde (min. 1,95)</div>'),
+            c.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
+          var n = { S5: "②", SR32: "③" };
+          (c
+            .sort(function (e, t) {
+              return e.e.t - t.e.t;
+            })
+            .forEach(function (t) {
+              e +=
+                '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                R(t.e.t) +
+                "</b> " +
+                E(t.e.hn) +
+                " – " +
+                E(t.e.an) +
+                '<br><span style="color:#34d399">' +
+                n[t.type] +
+                " " +
+                E(t.why) +
+                ": SPIL " +
+                E(t.pick) +
+                "</span>" +
+                ("SR32" !== t.type || (t.o && t.o.pre) ? "" : " | (tjek odds hos din bookmaker)") +
+                N(t, "Setka") +
+                x(t) +
+                "</div>";
+            }),
+            (e +=
+              '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Czech Liga Pro – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: Ⓑ 1-1 mod 0-2 → 1-1 (2U ≥1,75 / 1U ≥1,60, + 1U −1,5 sæt ≥2,15) · Ⓒ 5-mandspulje 2-1 mod 0-3 → 2-1 (2U ≥2,00 / 1U ≥1,65, + 1U −1,5 sæt ≥2,15) · Ⓓ omkamp efter 3-0 → vinderen igen (1U ≥1,90) · Ⓔ hjemmespiller med 3-4 kampe i dag mod en uden (1U ≥1,40)</div>'),
+            f.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
+          var i = { LS: "Ⓐ", LR1: "Ⓑ", LS5: "Ⓒ", LR30: "Ⓓ", LH: "Ⓔ" };
+          (f
+            .sort(function (e, t) {
+              return e.e.t - t.e.t;
+            })
+            .forEach(function (t) {
+              e +=
+                '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+                R(t.e.t) +
+                "</b> " +
+                E(t.e.hn) +
+                " – " +
+                E(t.e.an) +
+                '<br><span style="color:#34d399">' +
+                i[t.type] +
+                " " +
+                E(t.why) +
+                ": SPIL " +
+                E(t.pick) +
+                "</span>" +
+                N(t, "Liga Pro") +
+                x(t) +
+                "</div>";
+            }),
+            (e +=
+              '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline fra 1,50 mod modstandere, der taber oftere end ventet i R1, ellers 3 units fra 1,60 og 4 units fra 2,00, + 1 unit −1,5 sæt. R2 (fra 2,00): 2 units + 1 unit −1,5 sæt. Opgivere: 1 unit, 2 units fra 1,80. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1, 2 + 1 fra 2,00. TT Elite E32: 1 unit (1,80–1,99) / 2 units (≥2,00). TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,80) og 2-2 (≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver. TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Spil, du ikke har svaret 👍 til, meldes igen 2 min. før start. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder og Sofascores data. ⏸ = reglen er sat på pause, fordi vinderprocenten er sprunget.</div>'),
+            (document.getElementById("tt9-body").innerHTML = e));
+          var r = {
+            R1: "R1",
+            R2: "R2",
+            E32: "TT Elite E32",
+            EK: "TT Elite ②",
+            G02: "Opgiverspil",
+            G21: "Opgiverspil",
+            S5: "Setka ②",
+            SR32: "Setka ③",
+            LS: "Liga Pro Ⓐ",
+            LR1: "Liga Pro Ⓑ",
+            LS5: "Liga Pro Ⓒ",
+            LR30: "Liga Pro Ⓓ",
+            LH: "Liga Pro Ⓔ",
+          };
+          var iDag = { pause: {} };
+          (d.concat(b, p, c, f).forEach(function (e) {
+            if (r[e.type] && ("notstarted" === e.e.st || ligeStartet(e))) {
+              if (alleredeMeldt(e)) return;
+              // har spilleren meldt afbud, er en reserve sandsynlig: saa ventes der paa Liga Pros svar (hoejst 20 sek.)
+              if (lpVenter && DSLIGA[e.type] === "LP" && !e.e.skift && !(lpMatch(e.e) || {}).ok && afbudLinje(e.e)) return;
+              if (!sendt("ny|" + e.e.id + "|" + e.type)) logSpil(e);
+              try {
+                gemSpil(e, LIG);
+              } catch (x) {
+                fejlet(x);
+              }
+              iDag.pause[e.e.id] = regelPause(e.type);
+              if (iDag.pause[e.e.id]) return; // huskes ikke som sendt: startes reglen igen, kommer aabne spil med
+              var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
+              var navn = r[e.type] + (e.giver ? " ★" : ""),
+                tekst =
+                  "\n" +
+                  e.e.hn +
+                  " – " +
+                  e.e.an +
+                  ("notstarted" === e.e.st ? "" : "\n⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum") +
+                  "\n" +
+                  modstander(e) +
+                  trappe(e.type, e) +
+                  link(e.e);
+              friske[e.e.id + "|" + navn] = iDag[e.e.id + "|" + navn] = { type: e.type, tekst: tekst, pick: e.pick };
+              j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst);
+            }
+          }),
+            (document.getElementById("tt9-time").textContent =
+              "kl. " +
+              new Date().toLocaleTimeString("da-DK", {
+                timeZone: "Europe/Copenhagen",
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              })));
+          PAUSE = 0;
+          hjerteslag(t);
+          resultater(LIG);
+          try {
+            modstanderSkift(iDag);
+          } catch (x) {
+            fejlet(x);
+          }
+          var faerdig = !lpVenter && !bogVenter();
+          return opdater(iDag, faerdig).then(function () {
+            if (!faerdig) return svar;
+            try {
+              gemKampe(LIG);
+            } catch (x) {
+              fejlet(x);
+            }
+            return sendMulige(LIG).then(function () {
+              kontrol();
+              return svar;
+            });
+          });
+        });
+    }
     function V() {
       try {
         paamind();
@@ -3664,284 +4050,22 @@
                   klar = function () {
                     return [raa[0], raa[1], raa[2], lpRet(raa[3])].map(udenSpoegelser);
                   };
-                return lpHent(klar()).then(klar);
-              })
-              .then(function (e) {
-                LIG = e;
-                var q = classify(e),
-                  d = q.d,
-                  u = q.u,
-                  p = q.p,
-                  c = q.c,
-                  f = q.f,
-                  b = q.b,
-                  S = d.concat(b, p, c, f).map(function (e) {
-                    return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
-                      e.o = e.e.skift ? null : t; // Sofascores odds hoerer til den gamle modstander
-                    });
-                  });
-                return Promise.all(S)
-                  .then(function () {
-                    var L = d.concat(b, p, c, f);
+                // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Merkur), regnes
+                // der igen, og beskederne rettes. Sofascore spoerges ikke igen imens
+                var koe = Promise.resolve(),
+                  vent = function (svar) {
                     return Promise.all(
-                      Object.keys(BOG).map(function (n) {
-                        return bogHent(BOG[n], L);
+                      svar.map(function (x) {
+                        return x.then(function () {
+                          koe = koe.then(alleSendt).then(function () {
+                            return runde(klar(), false);
+                          });
+                          return koe.then(vent);
+                        });
                       }),
                     );
-                  })
-                  .then(function () {
-                    // de skjulte regler gemmes, men er hverken i panelet eller i beskederne
-                    try {
-                      c.concat(f).forEach(function (s) {
-                        if (!vises(s) && ("notstarted" === s.e.st || ligeStartet(s))) gemSpil(s, LIG);
-                      });
-                    } catch (x) {
-                      fejlet(x);
-                    }
-                    c = c.filter(vises);
-                    f = f.filter(vises);
-                    var e = '<div style="margin:6px 0 4px;font-weight:600;color:#93c5fd">TT Cup – sidste puljerunde</div>';
-                    (d.length || (e += '<div style="opacity:.75">Ingen R1/R2-kampe lige nu.</div>'),
-                      d
-                        .sort(function (e, t) {
-                          return e.e.t - t.e.t;
-                        })
-                        .forEach(function (t) {
-                          "R2X" !== t.type
-                            ? (e +=
-                                '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
-                                R(t.e.t) +
-                                "</b> " +
-                                E(t.e.hn) +
-                                " – " +
-                                E(t.e.an) +
-                                '<br><span style="color:#34d399">' +
-                                t.type +
-                                " (" +
-                                t.why +
-                                "): SPIL " +
-                                E(t.pick) +
-                                "</span>" +
-                                (t.giver ? ' <b style="color:#fbbf24">★ modstander ' + E(t.giver) + " er opgiver – ekstra stærk</b>" : "") +
-                                N(t, "TT Cup " + t.type) +
-                                ("R1" === t.type ? "" : " | R2: maks 3 units i alt") +
-                                x(t) +
-                                "</div>")
-                            : (e +=
-                                '<div style="padding:6px 0;border-top:1px solid #374151;opacity:.6"><b>' +
-                                R(t.e.t) +
-                                "</b> " +
-                                E(t.e.hn) +
-                                " – " +
-                                E(t.e.an) +
-                                "<br>R2 (begge 2-0), men " +
-                                E(t.e.an) +
-                                " er selv opgiver som 2-0: <b>SPIL IKKE</b> (24 spil: 50 % vundet, −6 % ROI – lille datasæt, men han har tidligere slappet af som 2-0)</div>");
-                        }),
-                      p.length &&
-                        ((e +=
-                          '<div style="margin:8px 0 2px;font-weight:600;color:#fbbf24">TT Cup – opgivere (nye spil, 1 unit, 2 units fra 1,80)</div>'),
-                        p
-                          .sort(function (e, t) {
-                            return e.e.t - t.e.t;
-                          })
-                          .forEach(function (t) {
-                            e +=
-                              '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
-                              R(t.e.t) +
-                              "</b> " +
-                              E(t.e.hn) +
-                              " – " +
-                              E(t.e.an) +
-                              '<br><span style="color:#34d399">' +
-                              E(t.why) +
-                              ": SPIL " +
-                              E(t.pick) +
-                              "</span>" +
-                              N(t, "TT Cup opgiver") +
-                              x(t) +
-                              "</div>";
-                          })),
-                      u.length &&
-                        (e +=
-                          '<div style="margin-top:6px;opacity:.75">Afventer runde 2: ' +
-                          u
-                            .sort(function (e, t) {
-                              return e.e.t - t.e.t;
-                            })
-                            .map(function (e) {
-                              return R(e.e.t) + " " + E(e.e.hn) + "–" + E(e.e.an) + " (kamp 4 kl. " + R(e.m4.t) + ")";
-                            })
-                            .join("; ") +
-                          "</div>"),
-                      (e += '<div style="margin:10px 0 4px;font-weight:600;color:#93c5fd">TT Elite – omkampe</div>'),
-                      b.length || (e += '<div style="opacity:.75">Ingen situationer de næste 3 timer.</div>'),
-                      b
-                        .sort(function (e, t) {
-                          return e.e.t - t.e.t;
-                        })
-                        .forEach(function (t) {
-                          "E31" !== t.type
-                            ? (e +=
-                                '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
-                                R(t.e.t) +
-                                "</b> " +
-                                E(t.e.hn) +
-                                " – " +
-                                E(t.e.an) +
-                                '<br><span style="color:#34d399">' +
-                                ("EK" === t.type ? "②" : "E32") +
-                                ": omkamp efter 3-2 (" +
-                                E(t.firstTxt) +
-                                ("EK" === t.type ? "), taberen har haft kortest pause: SPIL " : "), taberen har haft 2 kampe kortere pause: SPIL ") +
-                                E(t.pick) +
-                                "</span> | min. odds " +
-                                o[t.type].kamp +
-                                (t.o && t.o.pre ? "" : " (tjek odds hos din bookmaker)") +
-                                N(t, "TT Elite") +
-                                ("EK" === t.type ? "" : " | alternativt 1. sæt ved ≥" + o.E32.s1.toFixed(2)) +
-                                " | kun før kamp, ingen live-spil" +
-                                x(t) +
-                                "</div>")
-                            : (e +=
-                                '<div style="padding:6px 0;border-top:1px solid #374151;opacity:.55"><b>' +
-                                R(t.e.t) +
-                                "</b> " +
-                                E(t.e.hn) +
-                                " – " +
-                                E(t.e.an) +
-                                "<br>E31 (omkamp efter 3-1, " +
-                                E(t.firstTxt) +
-                                "): " +
-                                E(t.pick) +
-                                " – kun til info, spil ikke (−2,5 % ROI med rigtige odds)</div>");
-                        }),
-                      (e +=
-                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Setka Cup – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: ③ omkamp efter 3-2 → taberen fra første møde (min. 1,95)</div>'),
-                      c.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
-                    var n = { S5: "②", SR32: "③" };
-                    (c
-                      .sort(function (e, t) {
-                        return e.e.t - t.e.t;
-                      })
-                      .forEach(function (t) {
-                        e +=
-                          '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
-                          R(t.e.t) +
-                          "</b> " +
-                          E(t.e.hn) +
-                          " – " +
-                          E(t.e.an) +
-                          '<br><span style="color:#34d399">' +
-                          n[t.type] +
-                          " " +
-                          E(t.why) +
-                          ": SPIL " +
-                          E(t.pick) +
-                          "</span>" +
-                          ("SR32" !== t.type || (t.o && t.o.pre) ? "" : " | (tjek odds hos din bookmaker)") +
-                          N(t, "Setka") +
-                          x(t) +
-                          "</div>";
-                      }),
-                      (e +=
-                        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Czech Liga Pro – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Vi spiller: Ⓑ 1-1 mod 0-2 → 1-1 (2U ≥1,75 / 1U ≥1,60, + 1U −1,5 sæt ≥2,15) · Ⓒ 5-mandspulje 2-1 mod 0-3 → 2-1 (2U ≥2,00 / 1U ≥1,65, + 1U −1,5 sæt ≥2,15) · Ⓓ omkamp efter 3-0 → vinderen igen (1U ≥1,90) · Ⓔ hjemmespiller med 3-4 kampe i dag mod en uden (1U ≥1,40)</div>'),
-                      f.length || (e += '<div style="opacity:.75">Ingen situationer lige nu.</div>'));
-                    var i = { LS: "Ⓐ", LR1: "Ⓑ", LS5: "Ⓒ", LR30: "Ⓓ", LH: "Ⓔ" };
-                    (f
-                      .sort(function (e, t) {
-                        return e.e.t - t.e.t;
-                      })
-                      .forEach(function (t) {
-                        e +=
-                          '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
-                          R(t.e.t) +
-                          "</b> " +
-                          E(t.e.hn) +
-                          " – " +
-                          E(t.e.an) +
-                          '<br><span style="color:#34d399">' +
-                          i[t.type] +
-                          " " +
-                          E(t.why) +
-                          ": SPIL " +
-                          E(t.pick) +
-                          "</span>" +
-                          N(t, "Liga Pro") +
-                          x(t) +
-                          "</div>";
-                      }),
-                      (e +=
-                        '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline fra 1,50 mod modstandere, der taber oftere end ventet i R1, ellers 3 units fra 1,60 og 4 units fra 2,00, + 1 unit −1,5 sæt. R2 (fra 2,00): 2 units + 1 unit −1,5 sæt. Opgivere: 1 unit, 2 units fra 1,80. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1, 2 + 1 fra 2,00. TT Elite E32: 1 unit (1,80–1,99) / 2 units (≥2,00). TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,80) og 2-2 (≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver. TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Spil, du ikke har svaret 👍 til, meldes igen 2 min. før start. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder og Sofascores data. ⏸ = reglen er sat på pause, fordi vinderprocenten er sprunget.</div>'),
-                      (document.getElementById("tt9-body").innerHTML = e));
-                    var r = {
-                      R1: "R1",
-                      R2: "R2",
-                      E32: "TT Elite E32",
-                      EK: "TT Elite ②",
-                      G02: "Opgiverspil",
-                      G21: "Opgiverspil",
-                      S5: "Setka ②",
-                      SR32: "Setka ③",
-                      LS: "Liga Pro Ⓐ",
-                      LR1: "Liga Pro Ⓑ",
-                      LS5: "Liga Pro Ⓒ",
-                      LR30: "Liga Pro Ⓓ",
-                      LH: "Liga Pro Ⓔ",
-                    };
-                    var iDag = { pause: {} };
-                    (d.concat(b, p, c, f).forEach(function (e) {
-                      if (r[e.type] && ("notstarted" === e.e.st || ligeStartet(e))) {
-                        if (alleredeMeldt(e)) return;
-                        if (!sendt("ny|" + e.e.id + "|" + e.type)) logSpil(e);
-                        try {
-                          gemSpil(e, LIG);
-                        } catch (x) {
-                          fejlet(x);
-                        }
-                        iDag.pause[e.e.id] = regelPause(e.type);
-                        if (iDag.pause[e.e.id]) return; // huskes ikke som sendt: startes reglen igen, kommer aabne spil med
-                        var i = e.o && e.o.pre ? (e.pickHome ? e.o.pre[0] : e.o.pre[1]) : null;
-                        var navn = r[e.type] + (e.giver ? " ★" : ""),
-                          tekst =
-                            "\n" +
-                            e.e.hn +
-                            " – " +
-                            e.e.an +
-                            ("notstarted" === e.e.st ? "" : "\n⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum") +
-                            "\n" +
-                            modstander(e) +
-                            trappe(e.type, e) +
-                            link(e.e);
-                        friske[e.e.id + "|" + navn] = iDag[e.e.id + "|" + navn] = { type: e.type, tekst: tekst, pick: e.pick };
-                        j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst);
-                      }
-                    }),
-                      (document.getElementById("tt9-time").textContent =
-                        "kl. " +
-                        new Date().toLocaleTimeString("da-DK", {
-                          timeZone: "Europe/Copenhagen",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          second: "2-digit",
-                        })));
-                    PAUSE = 0;
-                    hjerteslag(t);
-                    resultater(LIG);
-                    try {
-                      modstanderSkift(iDag);
-                    } catch (x) {
-                      fejlet(x);
-                    }
-                    try {
-                      gemKampe(LIG);
-                    } catch (x) {
-                      fejlet(x);
-                    }
-                    return sendMulige(LIG).then(function () {
-                      kontrol();
-                    });
-                  });
+                  };
+                return runde(klar(), true).then(vent);
               })
               .catch(function (e) {
                 if (String(e).indexOf("403") >= 0) {
