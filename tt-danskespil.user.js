@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.4.0
-// @description  Læser kampvinder-odds på Danske Spils bordtennisside (uden login) odds på bet365s bordtennisliste (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
+// @version      1.5.0
+// @description  Læser kampvinder-odds på Danske Spils bordtennisside (uden login) odds på bet365s og Merkur Bets' bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://www.bet365.dk/*
+// @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
 // @run-at       document-idle
@@ -25,7 +26,9 @@
 // faktisk spiller. Sofascore beholder nogle gange navnet på en spiller, der er skiftet ud.
 // bet365: et svar i deres chat 25/12 2026 tillader at scanne odds til personligt brug på egen konto. Listen læses kun i den
 // fane, scriptet selv har åbnet til et nyt spil, og aldrig, når der er logget ind. Dine egne bet365-faner røres ikke.
+// Merkur Bets: vilkårene (16.2) tillader privat brug og forbyder ikke aflæsning. Læses på samme måde, én side pr. land.
 (function () {
+  var MBSIDE = { cze: "cze/53", pol: "pol/178", int: "int/240" };
   var B3SIDE = "#/AC/B92/C1/D50/E2/F163/"; // bordtennis, fuld liste
   var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE" };
 
@@ -205,6 +208,29 @@
       setTimeout(b3luk, 25e3);
     });
     document.documentElement.dataset.ttb3 = "1";
+    Object.keys(MBSIDE).forEach(function (land) {
+      var mbfane = null,
+        mbluk = function () {
+          try {
+            if (mbfane && !mbfane.closed) mbfane.close();
+          } catch (e) {}
+          mbfane = null;
+        };
+      GM_addValueChangeListener("mb_" + land, function () {
+        try {
+          localStorage.setItem("ttMB" + land, JSON.stringify(GM_getValue("mb_" + land, null)));
+        } catch (e) {}
+        mbluk();
+        document.dispatchEvent(new Event("ttMBklar" + land));
+      });
+      document.addEventListener("ttMBhent" + land, function () {
+        if (mbfane && !mbfane.closed) return;
+        GM_setValue("mbvil_" + land, Date.now());
+        mbfane = GM_openInTab("https://sports2.merkurbets.dk/da/tournament-location/bordtennis/63/" + MBSIDE[land] + "/alle/0", { active: false });
+        setTimeout(mbluk, 25e3);
+      });
+    });
+    document.documentElement.dataset.ttmb = "1";
     // Scanneren skriver kampene i ttLPsp: [{ t, n: [navne] }]. Svaret er ttLP: { at, kampe: [{ t, st, h, a, hi, ai }] }
     document.addEventListener("ttLPhent", function () {
       var sp = [];
@@ -263,23 +289,63 @@
     });
     return ud;
   }
-  if (location.hostname === "www.bet365.dk") {
-    if (location.hash !== B3SIDE || Date.now() - GM_getValue("b3vil", 0) > 3e4) return;
-    GM_setValue("b3vil", 0);
-    var b3nr = 0,
-      b3foer = 0;
+  // Merkur: "Pro League", "Begivenhed", så navn, navn, 25/12, 01:30, +, 13, 1, 1.45, 2, 2.31 for hver kommende kamp
+  function mbLiga(x) {
+    return /^Pro League/.test(x)
+      ? "LP"
+      : /^TT Cup/.test(x)
+        ? "TC"
+        : /^Setka Cup(?!.*(Women|Kvinder|Ladies))/i.test(x)
+          ? "SE"
+          : /^TT Elite/.test(x)
+            ? "TE"
+            : "";
+  }
+  function mbLaes(T, nu) {
+    var liga = "",
+      ud = [];
+    T.forEach(function (x, i) {
+      if (T[i + 1] === "Begivenhed") liga = mbLiga(x);
+      var d = /^(\d\d)\/(\d\d)$/.exec(x),
+        kl = /^(\d\d):(\d\d)$/.exec(T[i + 1] || "");
+      if (!liga || !d || !kl) return;
+      var j = T[i + 2] === "+" ? i + 4 : i + 2,
+        tal = /^\d+\.\d\d$/;
+      if (T[j] !== "1" || !tal.test(T[j + 1]) || T[j + 2] !== "2" || !tal.test(T[j + 3])) return; // lukket marked
+      var aar = new Date(nu).getFullYear();
+      if (new Date(aar, d[2] - 1, +d[1]) < nu - 2592e6) aar++;
+      var t = new Date(aar, d[2] - 1, +d[1], +kl[1], +kl[2]).getTime();
+      if (t > nu - 6e5 && t < nu + 144e5) ud.push({ l: liga, h: T[i - 2], a: T[i - 1], o: [+T[j + 1], +T[j + 3]], t: t / 1e3 });
+    });
+    return ud;
+  }
+  // Læser den fane, scriptet selv har åbnet, så snart antallet af odds er det samme to gange i træk
+  function engang(navn, vil, laesListe) {
+    if (Date.now() - GM_getValue(vil, 0) > 3e4) return;
+    GM_setValue(vil, 0);
+    var nr = 0,
+      foer = 0;
     (function proev() {
       var T = tekster(document.body),
         antal = T.filter(function (x) {
           return /^\d+\.\d\d$/.test(x);
         }).length;
-      if (antal && antal === b3foer) {
+      if (antal && antal === foer) {
         var ude = T.indexOf("Log ind") >= 0;
-        return GM_setValue("b3", { at: Date.now(), inde: ude ? 0 : 1, kampe: ude ? b3Laes(T, Date.now()) : [] });
+        return GM_setValue(navn, { at: Date.now(), inde: ude ? 0 : 1, kampe: ude ? laesListe(T, Date.now()) : [] });
       }
-      b3foer = antal;
-      if (++b3nr < 18) setTimeout(proev, 1e3);
+      foer = antal;
+      if (++nr < 18) setTimeout(proev, 1e3);
     })();
+  }
+  if (location.hostname === "www.bet365.dk") {
+    if (location.hash === B3SIDE) engang("b3", "b3vil", b3Laes);
+    return;
+  }
+  if (location.hostname === "sports2.merkurbets.dk") {
+    Object.keys(MBSIDE).forEach(function (land) {
+      if (location.pathname.indexOf("/63/" + MBSIDE[land] + "/alle/0") > 0) engang("mb_" + land, "mbvil_" + land, mbLaes);
+    });
     return;
   }
 
