@@ -461,15 +461,54 @@
       // alle indbyrdes par findes i tidsrummet, og ingen af spillerne moeder andre imens
       var lukket = function (P, t0, t1, rentFra) {
         var par = {},
-          rent = true;
+          rent = true,
+          start = rentFra || t0,
+          foerste = ev.filter(function (g) {
+            return g.t >= start && P.indexOf(g.h) >= 0 && P.indexOf(g.a) >= 0;
+          })[0];
         ev.forEach(function (g) {
           if (g.t < t0 || g.t > t1) return;
           var x = P.indexOf(g.h) >= 0,
             y = P.indexOf(g.a) >= 0;
           if (x && y) par[I(g)] = Math.min(par[I(g)] || 1e12, g.t);
-          else if ((x || y) && B(g) && g.t >= (rentFra || t0)) rent = false;
+          else if ((x || y) && B(g) && g.t >= start && !(foerste && overlap(g, foerste))) rent = false;
         });
         return { par: par, n: Object.keys(par).length, rent: rent };
+      };
+      // Er e en almindelig puljekamp? Moedes de samme to i en finale og straks igen i den naeste pulje, ligner den sidste kamp
+      // en omkamp (Liga Pro 11/12 og 15/12 2026). En pulje er tre runder a to kampe med alle seks par, og saa finale og bronze.
+      var iPulje = function (P, e) {
+        var L = ev
+            .filter(function (g) {
+              return B(g) && Math.abs(g.t - e.t) <= 36000 && P.indexOf(g.h) >= 0 && P.indexOf(g.a) >= 0;
+            })
+            .filter(function (g, i, A) {
+              return !A.slice(0, i).some(function (x) {
+                return I(x) === I(g) && g.t - x.t <= 600;
+              });
+            }),
+          nr = L.indexOf(e),
+          hel = function (i) {
+            var c = L.slice(i, i + 6);
+            if (c.length < 6 || c[5].t - c[0].t > 10800) return false;
+            var par = {};
+            c.forEach(function (g) {
+              par[I(g)] = 1;
+            });
+            return (
+              Object.keys(par).length === 6 &&
+              [0, 2, 4].every(function (r) {
+                return [c[r + 1].h, c[r + 1].a].indexOf(c[r].h) < 0 && [c[r + 1].h, c[r + 1].a].indexOf(c[r].a) < 0;
+              })
+            );
+          };
+        for (var i = 0; i <= nr;) {
+          if (!hel(i)) i++;
+          else if (nr < i + 6) return true;
+          else if (nr < i + 8) return false;
+          else i += hel(i + 8) ? 8 : 7;
+        }
+        return false;
       };
       // Har begge par allerede moedt hinanden lige foer de fire kampe, er e en finale eller starten paa en ny pulje.
       var begge = function (p1, p2, t0) {
@@ -556,7 +595,14 @@
                   }),
                 );
               var lav = Math.min(m.hc, m.ac);
-              if (L6.n === 6 && L6.rent && Math.max(H3[2].t, A3[2].t) <= slut && e.t - slut <= 10800 && !nyPulje(ev, e)) {
+              if (
+                L6.n === 6 &&
+                L6.rent &&
+                Math.max(H3[2].t, A3[2].t) <= slut &&
+                e.t - slut <= 10800 &&
+                !nyPulje(ev, e) &&
+                !iPulje([e.h].concat(o3), e)
+              ) {
                 if (liga === 2 && lav === 2) add(laengstHvile(ev, e, M(m) !== e.h) ? "SR3L" : "SR32", M(m) !== e.h);
                 if (liga === 3 && lav === 0) add("LR30", M(m) === e.h);
               }
@@ -920,29 +966,6 @@
         })
         .catch(function () {});
     }
-    // Facit kan forveksle anden runde i en ny pulje med en omkamp efter puljen. Kun spil, som reglen ogsaa giver
-    // lige foer kampstart, taeller med.
-    function ogsaaFoerKampen(ev, k, s) {
-      var gem = NOW,
-        q = [[], [], [], []];
-      q[k] = ev
-        .filter(function (g) {
-          return Math.abs(g.t - s.e.t) < 36000;
-        })
-        .map(function (g) {
-          return g.t < s.e.t ? g : Object.assign({}, g, { st: "notstarted", w: null });
-        });
-      NOW = function () {
-        return s.e.t * 1e3 - 5e3;
-      };
-      try {
-        return alle(classify(q)).some(function (x) {
-          return x.e.id === s.e.id && x.type === s.type;
-        });
-      } finally {
-        NOW = gem;
-      }
-    }
     function rapport(lig, dag, fra, til, delvis) {
       var F = {},
         G = {},
@@ -964,7 +987,6 @@
           // TT Elite ② blev foerst meldt fra den dag, 9.5.0 blev installeret
           if (!vises(s)) return void (skjulte[s.e.id + s.pick] = 1);
           if (s.type === "EK" && s.e.t * 1e3 < LS_get("ttEkStart", 0) + 6e5) return;
-          if ((s.type === "SR32" || s.type === "LR30") && !ogsaaFoerKampen(spillet, k, s)) return;
           F[s.e.id + s.type] = s;
         });
       });
@@ -3377,13 +3399,45 @@
             var o = e.filter(function (e) {
                 return Math.abs(e.t - r.t) < 21600;
               }),
-              a = {};
+              a = {},
+              // Puljen kendes paa spillernes tre seneste kampe og dem lige efter. En pulje tidligere paa aftenen med andre
+              // modstandere maa ikke taelle med (saadan blev op mod hver syvende Liga Pro Ⓒ overset om natten)
+              seneste = function (p) {
+                return o
+                  .filter(function (g) {
+                    return (
+                      (g.h === p || g.a === p) &&
+                      (g.t < r.t || (g.t === r.t && g.id < r.id)) &&
+                      ["finished", "inprogress", "notstarted"].indexOf(g.st) >= 0
+                    );
+                  })
+                  .sort(function (x, y) {
+                    return x.t - y.t || x.id - y.id;
+                  })
+                  .slice(-3);
+              },
+              c = seneste(r.h),
+              f = seneste(r.a);
             ((a[r.h] = 1),
               (a[r.a] = 1),
-              o.forEach(function (e) {
-                (e.h !== r.h && e.a !== r.h && e.h !== r.a && e.a !== r.a) || ((a[e.h] = 1), (a[e.a] = 1));
-              }));
-            var l = Object.keys(a).map(Number);
+              c
+                .concat(
+                  f,
+                  o.filter(function (g) {
+                    return g.t > r.t && g.t <= r.t + 7500 && (g.h === r.h || g.a === r.h || g.h === r.a || g.a === r.a);
+                  }),
+                )
+                .forEach(function (e) {
+                  ((a[e.h] = 1), (a[e.a] = 1));
+                }));
+            var l = Object.keys(a).map(Number),
+              treModstandere = function (L) {
+                var par = {};
+                L.forEach(function (g) {
+                  par[I(g)] = 1;
+                });
+                return 3 === Object.keys(par).length && !par[I(r)];
+              };
             if (5 === l.length) {
               var s = o
                   .filter(function (e) {
@@ -3399,17 +3453,7 @@
                 }),
                 10 === Object.keys(d).length)
               ) {
-                var u = s.filter(function (e) {
-                    return e.t < r.t || (e.t === r.t && e.id < r.id);
-                  }),
-                  p = function (e) {
-                    return u.filter(function (t) {
-                      return t.h === e || t.a === e;
-                    });
-                  },
-                  c = p(r.h),
-                  f = p(r.a);
-                if (3 === c.length && 3 === f.length && c.concat(f).every(B)) {
+                if (3 === c.length && 3 === f.length && treModstandere(c) && treModstandere(f) && c.concat(f).every(B)) {
                   var m = c.filter(function (e) {
                       return M(e) === r.h;
                     }).length,
@@ -3433,13 +3477,32 @@
     function M(e) {
       return 1 === e.w ? e.h : e.a;
     }
-    // Moedes de samme fire i en ny pulje lige efter den gamle, begynder den med de samme to kampe, efter at den
+    // En spillers finale i den gamle pulje kan staa til at begynde lige efter den nye puljes foerste kamp (10/9 2026: 1 minut).
+    // Op til 5 minutter er det kun tidsplanen, naar spilleren ikke selv er med i den foerste kamp.
+    function overlap(g, foerste) {
+      return g.t >= foerste.t && g.t - foerste.t <= 300 && [foerste.h, foerste.a].indexOf(g.h) < 0 && [foerste.h, foerste.a].indexOf(g.a) < 0;
+    }
+    // Moedes de samme fire i en ny pulje lige efter den gamle, begynder den med de samme fire kampe, efter at den
     // gamle pulje er slut (Medek mod Mares 24/12 2026). Ellers er vinduet bare forskudt inde i den gamle pulje.
-    function nyRunde(gammel, r, c) {
-      var start = function (x) {
-        return [I(x[0]), I(x[1])].sort().join();
+    function nyRunde(gammel, r, c, liste) {
+      // Er finalen og bronzekampen spillet, er de naeste kampe en ny pulje, ogsaa naar den begynder med to andre par
+      var slutspil = function () {
+        var P = [gammel[0].h, gammel[0].a, gammel[1].h, gammel[1].a],
+          par = {};
+        liste.forEach(function (g) {
+          if (g.t > gammel[5].t && g.t < r.t && P.indexOf(g.h) >= 0 && P.indexOf(g.a) >= 0) par[I(g)] = 1;
+        });
+        return 2 === Object.keys(par).length;
       };
-      return !!gammel && r.t > gammel[5].t && start(c) === start(gammel) && c[5].t - r.t <= 10800;
+      var runde = function (x, i) {
+        return [I(x[i]), I(x[i + 1])].sort().join();
+      };
+      return (
+        !!gammel &&
+        r.t > gammel[5].t &&
+        ((runde(c, 0) === runde(gammel, 0) && runde(c, 2) === runde(gammel, 2)) || slutspil()) &&
+        c[5].t - r.t <= 10800
+      );
     }
     function F(e) {
       var puljer = {}; // de fire spillere -> deres seneste hele pulje
@@ -3470,7 +3533,7 @@
                   var m = e[f];
                   if (!(l.indexOf(m.h) < 0 || l.indexOf(m.a) < 0 || p[I(m)]) && ((p[I(m)] = 1), c.push(m), 6 === c.length)) break;
                 }
-                if (6 === c.length && !(d && foer[I(c[4])] && foer[I(c[5])] && !nyRunde(puljer[l.slice().sort().join()], r, c))) {
+                if (6 === c.length && !(d && foer[I(c[4])] && foer[I(c[5])] && !nyRunde(puljer[l.slice().sort().join()], r, c, e))) {
                   var tidlig = function (g) {
                     return c.slice(0, 4).some(function (x) {
                       return I(x) === I(g) && g.t - x.t > 600; // samme kamp kan staa to gange paa Sofascore
@@ -3479,7 +3542,7 @@
                   for (var h = !1, v = 0; v < e.length; v++) {
                     var g = e[v];
                     if (
-                      !(g.t < c[0].t || g.t > c[5].t) &&
+                      !(g.t < c[0].t || g.t > c[5].t || overlap(g, c[0])) &&
                       (l.indexOf(g.h) >= 0 != l.indexOf(g.a) >= 0 || (l.indexOf(g.h) >= 0 && c.indexOf(g) < 0 && tidlig(g)))
                     ) {
                       h = !0;
