@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.34.0
+// @version      9.35.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2226,7 +2226,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.34.0", // samme som @version
+      t = "9.35.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2777,7 +2777,7 @@
         var f = friske[m.k + "|" + m.navn];
         if (f && regelPause(f.type)) return;
         // for lav pris: ingen paamindelse. Stiger prisen over minimum inden start, kommer den alligevel
-        var pris = (f && bedstPris(f.s)) || Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0);
+        var pris = (f && bedstPris(f.s)) || Math.max(m.ds || 0, m.be || 0, m.ch || 0);
         if (pris && m.fra && pris < m.fra) return;
         j(
           "pm|" + m.k,
@@ -3007,7 +3007,7 @@
       );
     }
     // ---------- 9.26: "🔄 Søg odds igen" (Philip 25/12 2026) ----------
-    // Svaret paa trykket kommer med det samme. Danske Spil og Merkur laeses hver kun een gang ad gangen, uanset hvor mange tryk
+    // Svaret paa trykket kommer med det samme. Hver side laeses kun een gang ad gangen, uanset hvor mange tryk
     var soeger = {};
     function soegIgen(m) {
       var f = friske[m.k + "|" + m.navn],
@@ -3018,9 +3018,10 @@
       if (s.e.st !== "notstarted" || s.e.t * 1e3 < start) return "Kampen er startet";
       if (soeger[m.k]) return "Der bliver allerede søgt…";
       var brug = Object.keys(BOG).filter(function (n) {
-          return BOG[n].liga[s.type] && document.documentElement.dataset[BOG[n].flag] === "1";
+          return !BOG[n].kunLuk && BOG[n].liga[s.type] && document.documentElement.dataset[BOG[n].flag] === "1";
         }),
         navne = brug.map(bogNavn);
+      if (ALLELIGA[s.type] === "SE") return "Ingen af de sider, vi læser, har odds på Setka";
       if (!brug.length) return "Scriptet, der læser odds, kører ikke på computeren";
       // under 20 sekunder gamle odds laeses ikke igen
       var frisk = function (n) {
@@ -3067,7 +3068,7 @@
     }
     // Den bedste pris hos de sider, vi laeser. 0: ingen odds
     function bedstPris(s) {
-      return Math.max(bogOdds(BOG.ds, s) || 0, merkur(s) || 0, bet25(s) || 0, casinohouse(s) || 0);
+      return Math.max(bogOdds(BOG.ds, s) || 0, bet25(s) || 0, casinohouse(s) || 0);
     }
     // ---------- 9.32: lyd kun, naar prisen er over minimum (Philip 25/12 2026) ----------
     // Alle de priser, vi kender, er under minimum. Kendes ingen pris, er svaret nej, og saa er der lyd som foer
@@ -3084,7 +3085,7 @@
         pris = bedstPris(s);
       if (s.e.st !== "notstarted" || (pris && !forLavt(s))) return false;
       var venter = Object.keys(BOG).some(function (b) {
-        return BOG[b].venter && BOG[b].liga[s.type] && Date.now() - (LS_get(BOG[b].gemt, {}).at || 0) < 864e5;
+        return BOG[b].venter && !BOG[b].kunLuk && BOG[b].liga[s.type] && Date.now() - (LS_get(BOG[b].gemt, {}).at || 0) < 864e5;
       });
       if (!venter) return false;
       if (!ventFra[n]) {
@@ -3113,7 +3114,7 @@
         lydloes ||
         !Object.keys(S).some(function (mid) {
           var m = laesBesked(S[mid].t);
-          return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0) >= min;
+          return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.be || 0, m.ch || 0) >= min;
         })
       );
     }
@@ -4177,6 +4178,8 @@
         ds: { liga: DSLIGA, gemt: "ttDS", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
       },
       MB = { cze: /LP|TC/, pol: /TE/, int: /SE/ }; // Merkur Bets har en side pr. land
+    // kunLuk: Merkur tager for smaa indsatser (Philip 26/12 2026). Prisen staar ikke i beskederne, taeller ikke som bedste odds og
+    // gemmes kun i forlob, saa den kan bruges til lukkeoddset. Ingen besked venter paa den
     [
       ["mb", "MB", MB],
       ["be", "BE", { pol: /TE/, cup: /TC/ }], // Bet25 har en side pr. liga
@@ -4195,6 +4198,7 @@
           hent: tt + "hent" + land,
           klar: tt + "klar" + land,
           spurgt: 0,
+          kunLuk: x[0] === "mb",
         };
       });
     });
@@ -4228,9 +4232,6 @@
       }
       return fund.length === 1 ? fund[0] : null; // hellere ingen odds end en forkert kamps
     }
-    function merkur(s) {
-      return bogOdds(BOG.mbcze, s) || bogOdds(BOG.mbpol, s) || bogOdds(BOG.mbint, s);
-    }
     function bet25(s) {
       return bogOdds(BOG.bepol, s) || bogOdds(BOG.becup, s);
     }
@@ -4251,13 +4252,15 @@
         svar = LS_get("ttSvar", {}),
         nu = Date.now();
       if (document.documentElement.dataset[b.flag] !== "1" || nu - b.spurgt < 5e4 || (D && nu - D.at < 9e4)) return null;
-      var brug = L.some(function (s) {
-        if (!b.liga[s.type] || "notstarted" !== s.e.st || !vises(s) || regelPause(s.type)) return false;
-        if (!sendt("ny|" + s.e.id + "|" + s.type) || igen.indexOf(s) >= 0) return true;
-        var om = s.e.t - nu / 1e3,
-          r = svar[s.e.id] || {};
-        return om > PAAMIND - 15 && om <= PAAMIND + 75 && r.svar !== "ja" && r.grund !== "n";
-      });
+      var brug =
+        !b.kunLuk &&
+        L.some(function (s) {
+          if (!b.liga[s.type] || "notstarted" !== s.e.st || !vises(s) || regelPause(s.type)) return false;
+          if (!sendt("ny|" + s.e.id + "|" + s.type) || igen.indexOf(s) >= 0) return true;
+          var om = s.e.t - nu / 1e3,
+            r = svar[s.e.id] || {};
+          return om > PAAMIND - 15 && om <= PAAMIND + 75 && r.svar !== "ja" && r.grund !== "n";
+        });
       if (!brug && !skalFoelges(b, L, D)) return null;
       return bogSpoerg(b);
     }
@@ -4316,7 +4319,7 @@
     // Ventes der paa odds? "navn" er starten paa bogens navn i BOG, og "type" er reglen
     function bogVenter(navn, type) {
       return Object.keys(BOG).some(function (n) {
-        return BOG[n].venter && (!navn || n.indexOf(navn) === 0) && (!type || BOG[n].liga[type]);
+        return BOG[n].venter && !BOG[n].kunLuk && (!navn || n.indexOf(navn) === 0) && (!type || BOG[n].liga[type]);
       });
     }
     // En linje for hver bookmaker med units efter trappen. ⭐ er den bedste pris, hvis den er over reglens minimum
@@ -4368,7 +4371,6 @@
     function bogLinjer(s, trin, hcp) {
       var L = [
           ["🇩🇰 Danske Spil: ", bogOdds(BOG.ds, s)],
-          ["☀️ Merkur: ", merkur(s)],
           ["🟢 Bet25: ", bet25(s)],
           ["🏠 Casinohouse: ", casinohouse(s)],
         ].filter(function (x) {
@@ -4380,7 +4382,6 @@
         top = Math.max.apply(null, priser) > Math.min.apply(null, priser) ? Math.max.apply(null, priser) : 0,
         mangler = [];
       if (BOG.ds.venter && BOG.ds.liga[s.type] && !bogOdds(BOG.ds, s)) mangler.push("Danske Spil");
-      if (bogVenter("mb", s.type) && !merkur(s)) mangler.push("Merkur");
       if (bogVenter("be", s.type) && !bet25(s)) mangler.push("Bet25");
       if (bogVenter("ch", s.type) && !casinohouse(s)) mangler.push("Casinohouse");
       var ud = L.map(function (x) {
@@ -4398,12 +4399,12 @@
     }
     // Priserne gemmes med spillet, saa bookmakerne kan sammenlignes bagefter
     function gemPriser(s, x) {
-      var ny = { ds: bogOdds(BOG.ds, s), mb: merkur(s), be: bet25(s), ch: casinohouse(s) },
-        foer = JSON.stringify([x.ds, x.mb, x.be, x.ch]);
+      var ny = { ds: bogOdds(BOG.ds, s), be: bet25(s), ch: casinohouse(s) },
+        foer = JSON.stringify([x.ds, x.be, x.ch]);
       Object.keys(ny).forEach(function (n) {
         if (ny[n]) x[n] = ny[n];
       });
-      return JSON.stringify([x.ds, x.mb, x.be, x.ch]) !== foer;
+      return JSON.stringify([x.ds, x.be, x.ch]) !== foer;
     }
     // Spillet i Telegram-beskeden, fx "Vinder: 1u fra 1.60, 2u fra 1.75" (se spilLinje). Sofascores odds staar ikke i beskeden, for dem kan
     // man ikke spille paa. De gemmes kun med spillet (gemSpil)
@@ -4480,7 +4481,7 @@
     // Mangler et spil en pris over minimum, soeges der igen, naar en af dets sider ikke er laest i ca. 10 minutter
     function tidTilSoeg(s) {
       return Object.keys(BOG).some(function (n) {
-        return BOG[n].liga[s.type] && document.documentElement.dataset[BOG[n].flag] === "1" && Date.now() - BOG[n].spurgt > 57e4;
+        return !BOG[n].kunLuk && BOG[n].liga[s.type] && document.documentElement.dataset[BOG[n].flag] === "1" && Date.now() - BOG[n].spurgt > 57e4;
       });
     }
     // Regner reglerne, tegner panelet og sender nye spil. Giver de svar, der stadig ventes paa
@@ -4792,7 +4793,7 @@
                   klar = function () {
                     return [raa[0], raa[1], raa[2], lpFaerdig(lpRet(lpNye(raa[3])))].map(udenSpoegelser);
                   };
-                // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Merkur, Bet25, Casinohouse), regnes
+                // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Bet25, Casinohouse), regnes
                 // der igen, og beskederne rettes. Sofascore spoerges ikke igen imens
                 var koe = Promise.resolve(),
                   vent = function (svar) {
