@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.33.2
+// @version      9.34.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -1062,7 +1062,8 @@
     // beskederne om spil: fejl faar kun kontrollen til at sige, at den ikke virker.
     // kampe: { n: noegle, id, k: liga, t, h, a, hn, an, w, hc, ac, s: saet, igang: set i gang, at: set faerdig, nat: 1 = foerst hentet
     //          om natten, foer: [w, hc, ac, tid] rettet inden for 30 min., kontrol: "vaek" | "aendret" | "overskrevet" }
-    // spil:  { n: "<kamp-id>|<regel>", id, type, k, t, pick, hjemme, hn, an, at, od: [hjemme, ude], odSidst, pause, res, slut }
+    // spil:  { n: "<kamp-id>|<regel>", id, type, k, t, pick, hjemme, hn, an, at, od: [hjemme, ude], odSidst, pause, res, slut,
+    //          start: kampens seneste starttid, forlob: { ds|mb|be|ch: [[sekunder, odds paa vores spiller, odds paa modstanderen]] } }
     var UID = [15005, 19041, 15004, 19039],
       LIGANAVN = ["TT Cup", "TT Elite", "Setka", "Liga Pro"],
       LAAST = 18e5; // rettelser de foerste 30 min. er almindelige; en finale mellem de samme to er aldrig faerdig saa hurtigt
@@ -1194,10 +1195,12 @@
         od = (s.o && s.o.pre) || null;
       if (x) {
         if (s.e.st !== "notstarted") return;
+        var skift = x.hn !== s.e.hn || x.an !== s.e.an;
+        if ([x.hn, x.an].sort().join() !== [s.e.hn, s.e.an].sort().join()) delete x.forlob; // odds mod en anden modstander
         var priser = gemPriser(s, x),
           nyOd = od && !(x.odSidst && x.odSidst.join() === od.join());
-        var skift = x.hn !== s.e.hn || x.an !== s.e.an;
-        if (!priser && !nyOd && !skift) return;
+        var forlob = gemForlob(s, x);
+        if (!priser && !nyOd && !skift && !forlob) return;
         x.hn = s.e.hn;
         x.an = s.e.an;
         if (nyOd) x.odSidst = od;
@@ -1219,6 +1222,7 @@
           if (l.indexOf(s.e) >= 0) x.k = k;
         });
         gemPriser(s, x);
+        gemForlob(s, x);
         if (!vises(s)) x.skjult = 1;
         else if (regelPause(s.type)) x.pause = 1;
       }
@@ -2222,7 +2226,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.33.2", // samme som @version
+      t = "9.34.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -3103,11 +3107,15 @@
         S = LS_get("ttBesk", {});
       if (s.e.st !== "notstarted" || !sendt("ny|" + id + "|" + s.type) || sendt("nej|" + id) || sendt("od|" + id + "|" + s.type)) return false;
       // paamindelsen har selv de nyeste odds med
-      if (r.svar === "ja" || r.grund === "n" || !vises(s) || regelPause(s.type) || s.e.t - Date.now() / 1e3 < (lydloes ? 30 : PAAMIND + 75)) return false;
-      return lydloes || !Object.keys(S).some(function (mid) {
-        var m = laesBesked(S[mid].t);
-        return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0) >= min;
-      });
+      if (r.svar === "ja" || r.grund === "n" || !vises(s) || regelPause(s.type) || s.e.t - Date.now() / 1e3 < (lydloes ? 30 : PAAMIND + 75))
+        return false;
+      return (
+        lydloes ||
+        !Object.keys(S).some(function (mid) {
+          var m = laesBesked(S[mid].t);
+          return m && m.k === id && m.navn === navn && Math.max(m.ds || 0, m.mb || 0, m.be || 0, m.ch || 0) >= min;
+        })
+      );
     }
     // Er prisen kommet over minimum siden beskeden, kommer der een ny besked med lyd. En rettelse er stille og bliver ikke set
     function prisKommet(L) {
@@ -4198,6 +4206,10 @@
       return L.length < 2 ? L.join("") : L.slice(0, -1).join(", ") + " og " + L[L.length - 1];
     }
     function bogOdds(b, s) {
+      return (bogPar(b, s) || [null])[0];
+    }
+    // [odds paa vores spiller, odds paa modstanderen, hvornaar siden blev laest]
+    function bogPar(b, s) {
       var D = LS_get(b.gemt, null),
         l = b.liga[s.type];
       if (!l || !D || !D.kampe || Date.now() - D.at > 24e4 || "notstarted" !== s.e.st) return null;
@@ -4205,8 +4217,9 @@
         loest = 0,
         find = function (k) {
           if (k.l !== l || Math.abs(k.t - s.e.t) > 1200) return;
-          if (sammeNavn(s.e.hn, k.h, loest) && sammeNavn(s.e.an, k.a, loest)) fund.push(k.o[s.pickHome ? 0 : 1]);
-          else if (sammeNavn(s.e.hn, k.a, loest) && sammeNavn(s.e.an, k.h, loest)) fund.push(k.o[s.pickHome ? 1 : 0]);
+          if (sammeNavn(s.e.hn, k.h, loest) && sammeNavn(s.e.an, k.a, loest)) fund.push(s.pickHome ? [k.o[0], k.o[1], D.at] : [k.o[1], k.o[0], D.at]);
+          else if (sammeNavn(s.e.hn, k.a, loest) && sammeNavn(s.e.an, k.h, loest))
+            fund.push(s.pickHome ? [k.o[1], k.o[0], D.at] : [k.o[0], k.o[1], D.at]);
         };
       D.kampe.forEach(find);
       if (!fund.length) {
@@ -4245,8 +4258,47 @@
           r = svar[s.e.id] || {};
         return om > PAAMIND - 15 && om <= PAAMIND + 75 && r.svar !== "ja" && r.grund !== "n";
       });
-      if (!brug) return null;
+      if (!brug && !skalFoelges(b, L, D)) return null;
       return bogSpoerg(b);
+    }
+    // ---------- 9.34: lukkeodds (Philip 26/12 2026) ----------
+    // Sendte spil foelges frem til kampstart, ogsaa dem Philip har svaret paa: hver halve time, hvert 10. minut den sidste time og een
+    // gang inden for de sidste 100 sekunder. En laesning gaelder alle spil paa siden, saa flere spil giver ikke flere faner
+    function skalFoelges(b, L, D) {
+      var nu = Date.now(),
+        alder = (nu - Math.max((D && D.at) || 0, b.spurgt)) / 1e3;
+      return L.some(function (s) {
+        if (!b.liga[s.type] || "notstarted" !== s.e.st || !vises(s) || regelPause(s.type)) return false;
+        if (!sendt("ny|" + s.e.id + "|" + s.type) || sendt("nej|" + s.e.id)) return false;
+        var om = s.e.t - nu / 1e3;
+        return om > 0 && (om <= 100 || alder > (om <= 3600 ? 570 : 1770));
+      });
+    }
+    // Hver ny aflaesning foer kampstart gemmes med spillet. Staar prisen stille, flyttes kun tidspunktet for den sidste, saa listen
+    // viser baade, hvornaar prisen kom, og hvornaar den sidst blev set. Efter planlagt start gemmes intet: det kan vaere live-odds
+    function gemForlob(s, x) {
+      var nyt = false;
+      if (x.start !== s.e.t) {
+        nyt = x.start != null;
+        x.start = s.e.t;
+      }
+      Object.keys(BOG).forEach(function (n) {
+        var p = bogPar(BOG[n], s);
+        if (!p || !p[0] || !p[1]) return;
+        var t = Math.round(p[2] / 1e3),
+          k = n.slice(0, 2),
+          F = (x.forlob = x.forlob || {}),
+          A = (F[k] = F[k] || []),
+          i = A.length - 1;
+        if (t > s.e.t || (i >= 0 && t <= A[i][0])) return;
+        var ens = function (y) {
+          return y && y[1] === p[0] && y[2] === p[1];
+        };
+        if (ens(A[i]) && ens(A[i - 1])) A[i][0] = t;
+        else A.push([t, p[0], p[1]]);
+        nyt = true;
+      });
+      return nyt;
     }
     // Er bogen allerede ved at blive laest, venter alle paa det samme svar
     function bogSpoerg(b) {
@@ -4423,12 +4475,7 @@
     }
     // Beskeden om et spil uden overskrift. "ekstra" er en hel linje lige foer linket
     function spilTekst(s, ekstra) {
-      return (
-        "\n" +
-        trappe(s.type, s) +
-        (ekstra ? "\n" + ekstra.trim() : "") +
-        link(s.e)
-      );
+      return "\n" + trappe(s.type, s) + (ekstra ? "\n" + ekstra.trim() : "") + link(s.e);
     }
     // Mangler et spil en pris over minimum, soeges der igen, naar en af dets sider ikke er laest i ca. 10 minutter
     function tidTilSoeg(s) {
