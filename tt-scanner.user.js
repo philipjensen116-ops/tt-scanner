@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.35.0
+// @version      9.36.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -1063,7 +1063,7 @@
     // kampe: { n: noegle, id, k: liga, t, h, a, hn, an, w, hc, ac, s: saet, igang: set i gang, at: set faerdig, nat: 1 = foerst hentet
     //          om natten, foer: [w, hc, ac, tid] rettet inden for 30 min., kontrol: "vaek" | "aendret" | "overskrevet" }
     // spil:  { n: "<kamp-id>|<regel>", id, type, k, t, pick, hjemme, hn, an, at, od: [hjemme, ude], odSidst, pause, res, slut,
-    //          start: kampens seneste starttid, forlob: { ds|mb|be|ch: [[sekunder, odds paa vores spiller, odds paa modstanderen]] } }
+    //          start: kampens seneste starttid, forlob: { ds|mb|be|ch|ub: [[sekunder, odds paa vores spiller, odds paa modstanderen]] } }
     var UID = [15005, 19041, 15004, 19039],
       LIGANAVN = ["TT Cup", "TT Elite", "Setka", "Liga Pro"],
       LAAST = 18e5; // rettelser de foerste 30 min. er almindelige; en finale mellem de samme to er aldrig faerdig saa hurtigt
@@ -2226,7 +2226,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.35.0", // samme som @version
+      t = "9.36.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4179,11 +4179,13 @@
       },
       MB = { cze: /LP|TC/, pol: /TE/, int: /SE/ }; // Merkur Bets har en side pr. land
     // kunLuk: Merkur tager for smaa indsatser (Philip 26/12 2026). Prisen staar ikke i beskederne, taeller ikke som bedste odds og
-    // gemmes kun i forlob, saa den kan bruges til lukkeoddset. Ingen besked venter paa den
+    // gemmes kun i forlob, saa den kan bruges til lukkeoddset. Ingen besked venter paa den.
+    // Det samme gaelder Unibet (Philip 27/12 2026)
     [
       ["mb", "MB", MB],
       ["be", "BE", { pol: /TE/, cup: /TC/ }], // Bet25 har en side pr. liga
       ["ch", "CH", { pol: /TE/, cup: /TC/ }], // det har Casinohouse ogsaa
+      ["ub", "UB", { cze: /LP/, pol: /TE/, cup: /TC/ }],
     ].forEach(function (x) {
       Object.keys(x[2]).forEach(function (land) {
         var liga = {},
@@ -4198,12 +4200,20 @@
           hent: tt + "hent" + land,
           klar: tt + "klar" + land,
           spurgt: 0,
-          kunLuk: x[0] === "mb",
+          kunLuk: x[0] === "mb" || x[0] === "ub",
         };
       });
     });
     function bogNavn(n) {
-      return n === "ds" ? "Danske Spil" : n.indexOf("be") === 0 ? "Bet25" : n.indexOf("ch") === 0 ? "Casinohouse" : "Merkur";
+      return n === "ds"
+        ? "Danske Spil"
+        : n.indexOf("be") === 0
+          ? "Bet25"
+          : n.indexOf("ch") === 0
+            ? "Casinohouse"
+            : n.indexOf("ub") === 0
+              ? "Unibet"
+              : "Merkur";
     }
     // "a, b og c"
     function opregn(L) {

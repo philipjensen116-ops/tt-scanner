@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.10.1
-// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s og Casinohouses bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
+// @version      1.11.0
+// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s, Casinohouses og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
 // @match        https://bet25.dk/sport/bordtennis/international/*
 // @match        https://www.casinohouse.dk/betting*
+// @match        https://www.unibet.dk/betting/sports/filter/table_tennis/*
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
 // @run-at       document-idle
@@ -31,11 +32,16 @@
 // Bet25: vilkårene forbyder ikke aflæsning (læst 25/12 2026). Samme måde som Merkur, én side pr. liga. Kun TT Elite og TT Cup, for
 // Liga Pro og Setka har de ikke.
 // Casinohouse: vilkårene forbyder kun automatik, der skal vinde over deres software (læst 25/12 2026). Samme måde som Bet25.
+// Unibet: kun til lukkeodds (Philip 27/12 2026). Vilkårene (læst 27/12 2026) tillader privat brug af odds og forbyder bots i deres
+// software. De kan afvise væddemål, der er lagt automatisk. Her læses kun den almindelige side uden login, samme måde som Bet25.
 (function () {
   var MBSIDE = { cze: "cze/53", pol: "pol/178", int: "int/240" };
   var BESIDE = { pol: "tt-elite-series", cup: "tt-cup-(m)" },
     BEROD = "/sport/bordtennis/international/";
   var CHSIDE = { pol: 35507, cup: 5363 }; // Casinohouses numre for TT Elite og TT Cup
+  var UBSIDE = { cze: "czech_republic", pol: "tt_elite_series", cup: "tt_cup" },
+    UBROD = "/betting/sports/filter/table_tennis/",
+    UBLIGA = { cze: "LP", pol: "TE", cup: "TC" };
   var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE" };
 
   // ---------- Liga Pros egen side ----------
@@ -247,6 +253,10 @@
     Object.keys(CHSIDE).forEach(function (land) {
       enSide("ch", land, "https://www.casinohouse.dk/betting?page=championship&championshipIds=" + CHSIDE[land] + "&periodType=0");
     });
+    Object.keys(UBSIDE).forEach(function (land) {
+      enSide("ub", land, "https://www.unibet.dk" + UBROD + UBSIDE[land] + "/all/matches");
+    });
+    document.documentElement.dataset.ttub = "1";
     document.documentElement.dataset.ttch = "1";
     document.documentElement.dataset.ttbe = "1";
     document.documentElement.dataset.ttmb = "1";
@@ -332,7 +342,7 @@
           return /^\d+\.\d\d$/.test(x);
         }).length;
       if (antal && antal === foer) {
-        var ude = T.indexOf("Log ind") >= 0;
+        var ude = T.indexOf("Log ind") >= 0 || T.indexOf("Log ind / Opret") >= 0;
         return GM_setValue(navn, { at: Date.now(), inde: ude ? 0 : 1, kampe: ude ? laesListe(T, Date.now()) : [] });
       }
       foer = antal;
@@ -420,6 +430,38 @@
       if (new URLSearchParams(location.search).get("championshipIds") !== String(CHSIDE[land])) return;
       if (Date.now() - GM_getValue("chvil_" + land, 0) < 3e4) maalStraks(typeof unsafeWindow === "undefined" ? window : unsafeWindow);
       engang("ch_" + land, "chvil_" + land, chLaes, chListe);
+    });
+    return;
+  }
+
+  // ---------- Unibet ----------
+  // "I dag" eller "27 December 2026" som overskrift, så 00:10, navn, navn, 1.84, 1.84 for hver kommende kamp. Kampe i gang har intet klokkeslæt
+  function ubLaes(liga) {
+    return function (T, nu) {
+      var ud = [],
+        tal = /^\d+\.\d\d$/,
+        MND = "jan feb mar apr maj jun jul aug sep okt nov dec".split(" "),
+        md = function (x) {
+          return MND.indexOf(x.slice(0, 3).toLowerCase().replace("may", "maj").replace("oct", "okt")); // siden blander dansk og engelsk
+        },
+        d = new Date(nu),
+        dag = null;
+      T.forEach(function (x, i) {
+        var m = /^(\d{1,2})\.? ([a-zæøå]+) (\d{4})$/i.exec(x);
+        if (/^i dag$/i.test(x)) dag = [d.getFullYear(), d.getMonth(), d.getDate()];
+        else if (/^i morgen$/i.test(x)) dag = [d.getFullYear(), d.getMonth(), d.getDate() + 1];
+        else if (m && md(m[2]) >= 0) dag = [+m[3], md(m[2]), +m[1]];
+        var kl = /^(\d\d):(\d\d)$/.exec(x);
+        if (!dag || !kl || !tal.test(T[i + 3]) || !tal.test(T[i + 4]) || tal.test(T[i + 5])) return; // lukket marked
+        var t = new Date(dag[0], dag[1], dag[2], +kl[1], +kl[2]).getTime();
+        if (t > nu - 6e5 && t < nu + 144e5) ud.push({ l: liga, h: T[i + 1], a: T[i + 2], o: [+T[i + 3], +T[i + 4]], t: t / 1e3 });
+      });
+      return ud;
+    };
+  }
+  if (location.hostname === "www.unibet.dk") {
+    Object.keys(UBSIDE).forEach(function (land) {
+      if (location.pathname.indexOf(UBROD + UBSIDE[land]) === 0) engang("ub_" + land, "ubvil_" + land, ubLaes(UBLIGA[land]));
     });
     return;
   }
