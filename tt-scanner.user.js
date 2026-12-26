@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.33.1
+// @version      9.33.2
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2222,7 +2222,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.33.1", // samme som @version
+      t = "9.33.2", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2434,7 +2434,10 @@
           LH: { trin: [[1.4, 1]] },
           LV: { trin: [[1.4, 1]] },
         },
-        h = !1;
+        h = !1,
+        // Bliver en scanning ikke færdig på 5 minutter, venter den på et svar, der aldrig kommer. Så begynder en ny
+        scanNr = 0,
+        scanStart = 0;
       if (window.__ttPushStarted !== t && !(LS_get("ttHeartbeat", {}).ver === t && Date.now() - LS_get("ttHeartbeat", {}).t < 3e5)) {
         window.__ttPushStarted = t;
         var v = null;
@@ -3911,7 +3914,12 @@
         };
       if (P && P.kampe && Date.now() - P.at < 9e5)
         P.kampe.forEach(function (k) {
-          if (k.st !== 1 || k.t < nu || k.t > nu + 10800) return;
+          if (k.st !== 1 || k.t > nu + 10800) return;
+          // Slutter puljen for sent, er omkampens planlagte tid forbi, foer den kommer paa listen (Kowolowski - Virag 25/12 2026: planlagt
+          // 19.00, spillet 19.11). Er den ikke startet, saettes den til om 5 minutter. Det kraever en frisk liste
+          var sen = k.t < nu;
+          if (sen && (k.t < nu - 1080 || Date.now() - P.at > 18e4)) return;
+          var tid = sen ? Math.ceil(nu / 60) * 60 + 300 : k.t;
           var par = [];
           ider(k.h).forEach(function (h) {
             ider(k.a).forEach(function (a) {
@@ -3931,13 +3939,15 @@
               return sammePar(S[n], x) && Math.abs(S[n].t - k.t) < 1500;
             })[0];
           if (kendt) {
-            S[kendt].t = k.t; // Liga Pro har flyttet kampen
+            if (!sen)
+              S[kendt].t = k.t; // Liga Pro har flyttet kampen
+            else if (S[kendt].t < nu && !lpMeldt(kendt)) S[kendt].t = tid;
             return;
           }
           x.t = k.t;
           if (findes(x)) return;
           x.id = EGNE + (Math.floor(k.t / 60) % 1e5) * 1000 + ((x.h + x.a) % 1000);
-          S[x.id] = { id: x.id, t: k.t, h: x.h, a: x.a, hn: navne[x.h], an: navne[x.a], at: Date.now() };
+          S[x.id] = { id: x.id, t: tid, h: x.h, a: x.a, hn: navne[x.h], an: navne[x.a], at: Date.now() };
         });
       if (JSON.stringify(S) !== foer) LS_set("ttLPny", S);
       liste = lpSammeId(liste, S);
@@ -4706,9 +4716,6 @@
           });
         });
     }
-    // Bliver en scanning ikke færdig på 5 minutter, venter den på et svar, der aldrig kommer. Så begynder en ny
-    var scanNr = 0,
-      scanStart = 0;
     function V() {
       tik();
       if (h && Date.now() - scanStart > 3e5) {
