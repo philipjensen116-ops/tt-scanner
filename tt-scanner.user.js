@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.38.2
+// @version      9.39.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -999,6 +999,7 @@
           // TT Elite ② blev foerst meldt fra den dag, 9.5.0 blev installeret
           if (!vises(s)) return void (skjulte[s.e.id + s.pick] = 1);
           if (s.type === "EK" && s.e.t * 1e3 < LS_get("ttEkStart", 0) + 6e5) return;
+          if (sendt("gl|" + s.e.id)) return; // resultatet kom saa sent, at kampen var spillet
           F[s.e.id + s.type] = s;
         });
       });
@@ -2237,7 +2238,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.38.2", // samme som @version
+      t = "9.39.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4371,8 +4372,19 @@
         var fra = A.reduce(function (a, y) {
             return p(y) < p(a) ? y : a;
           }),
+          // stod prisen lige saa lavt foer, er den bare hoppet tilbage (Rudomina 27/12 2026: 1,83 → 1,52 → 1,82), og det er ikke et fald
+          foer = A.slice(0, A.indexOf(fra) + 1).reduce(function (a, y) {
+            return p(y) > p(a) ? y : a;
+          }),
+          hop = p(foer) - p(fra) >= ODDSFALD,
           d = p(ny) - p(fra);
-        if (d >= ODDSFALD && (!bedst || d > bedst.d)) bedst = { k: k, fra: fra, ny: ny, d: d };
+        if (hop && p(ny) - p(foer) >= ODDSFALD) {
+          hop = false;
+          fra = foer;
+          d = p(ny) - p(foer);
+        }
+        if (d >= ODDSFALD && (!bedst || (bedst.hop && !hop) || (bedst.hop === hop && d > bedst.d)))
+          bedst = { k: k, fra: fra, ny: ny, d: d, hop: hop, foer: foer };
       });
       return bedst;
     }
@@ -4384,6 +4396,34 @@
         var n = "fald|" + s.e.id + "|" + s.type + (vores ? "|1" : "|2"),
           f = !sendt(n) && fald(x, vores);
         if (!f) return;
+        var r = LS_get("ttSvar", {})[s.e.id],
+          taget = r && r.svar === "ja" ? "\n👍 Du har allerede taget spillet" + (r.fik ? " til " + r.fik.toFixed(2) : "") : "";
+        if (f.hop) {
+          // kun naar faldet blev meldt; ellers er der intet at rette
+          if (sendt("fald|" + s.e.id + "|" + s.type + (vores ? "|2" : "|1")) && !sendt(n + "t"))
+            j(
+              n + "t",
+              "↩️ Prisen er hoppet tilbage: " + s.pick + " · kl. " + R(s.e.t),
+              regelNavn(s) +
+                ", " +
+                s.e.hn +
+                " – " +
+                s.e.an +
+                "\n\n" +
+                bogNavn(f.k) +
+                " på " +
+                s.pick +
+                ": " +
+                f.fra[1].toFixed(2) +
+                " → " +
+                f.ny[1].toFixed(2) +
+                " (før: " +
+                f.foer[1].toFixed(2) +
+                ")" +
+                taget,
+            );
+          return;
+        }
         var i = vores ? 1 : 2,
           mod = s.pickHome ? s.e.an : s.e.hn,
           pris = function (o) {
@@ -4415,12 +4455,10 @@
           linjer.push("⚠️ Det er modstanderen, der falder. Vores spil er på " + s.pick);
           linjer.push(bogNavn(f.k) + " på " + s.pick + ": " + pris(f.fra[1]) + " → " + pris(f.ny[1]));
         }
-        var r = LS_get("ttSvar", {})[s.e.id];
-        if (r && r.svar === "ja") linjer.push("👍 Du har allerede taget spillet" + (r.fik ? " til " + pris(r.fik) : ""));
         j(
           n,
           "📉 Odds falder: " + (vores ? s.pick : mod) + " · kl. " + R(s.e.t),
-          regelNavn(s) + ", " + s.e.hn + " – " + s.e.an + "\n\n" + linjer.join("\n"),
+          regelNavn(s) + ", " + s.e.hn + " – " + s.e.an + "\n\n" + linjer.join("\n") + taget,
         );
       });
     }
@@ -4633,22 +4671,34 @@
       )
         s.type = anden;
     }
+    // Sofascore indtaster nogle gange et resultat flere timer for sent, og imens staar de naeste kampe stadig som "ikke startet", selv om de er
+    // spillet (Krupa 28/12 2026: besked kl. 00.26 om en kamp kl. 23.10). Nye spil sendes derfor hoejst 30 min. efter planlagt start: af 368
+    // maalte kampe gik 4 i gang over 15 min. for sent og ingen over 30. Spil, der er sendt, fortsaetter som foer
+    var GAMMEL = 18e5;
+    function ikkeGammel(s) {
+      if ("notstarted" !== s.e.st || s.e.t * 1e3 >= Date.now() - GAMMEL || sendt("ny|" + s.e.id + "|" + s.type)) return true;
+      if (vises(s) && !sendt("gl|" + s.e.id)) husk("gl|" + s.e.id); // den natlige kontrol skal ikke melde den som manglende
+      return false;
+    }
     function runde(e, foerste) {
       var svar = [];
       LIG = e;
-      var q = classify(e),
-        d = q.d,
+      var q = classify(e);
+      q.b.forEach(sammeRegel);
+      ["d", "p", "c", "f", "b"].forEach(function (k) {
+        q[k] = q[k].filter(ikkeGammel);
+      });
+      var d = q.d,
         u = q.u,
         p = q.p,
         c = q.c,
         f = q.f,
-        b = q.b;
-      b.forEach(sammeRegel);
-      var S = d.concat(b, p, c, f).map(function (e) {
-        return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
-          e.o = e.e.skift ? null : t; // Sofascores odds hoerer til den gamle modstander
+        b = q.b,
+        S = d.concat(b, p, c, f).map(function (e) {
+          return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
+            e.o = e.e.skift ? null : t; // Sofascores odds hoerer til den gamle modstander
+          });
         });
-      });
       return Promise.all(S)
         .then(function () {
           // ogsaa i de senere runder: en reserve i Liga Pro kan give et nyt spil
