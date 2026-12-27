@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.36.1
+// @version      9.37.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2236,7 +2236,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.36.1", // samme som @version
+      t = "9.37.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4267,7 +4267,21 @@
     }
     // Er der et nyt spil (eller snart en paamindelse) i bogens ligaer, bedes tt-danskespil.user.js om friske odds. Beskeden
     // sendes imens og rettes, naar svaret kommer, dog hoejst 20 sek. efter. Giver null, naar der ikke er noget at hente
-    function bogHent(b, L, igen) {
+    // En kandidat uden beskeder (TCA) faar ogsaa sin pris laest: naar den bliver fundet, og igen de sidste 10 min., hvis der ingen pris var
+    function kandidatPris(b, K, D) {
+      var nu = Date.now(),
+        sidst = Math.max((D && D.at) || 0, b.spurgt);
+      return (
+        !b.kunLuk &&
+        K.some(function (s) {
+          var x = spilIdx[s.e.id + "|" + s.type],
+            om = s.e.t - nu / 1e3;
+          if (!b.liga[s.type] || om <= 0 || bogPar(b, s) || (x && x[b.gemt.slice(2, 4).toLowerCase()])) return false;
+          return !x || sidst < x.at - 6e4 || (om <= 600 && sidst < (s.e.t - 600) * 1e3);
+        })
+      );
+    }
+    function bogHent(b, L, igen, K) {
       var D = LS_get(b.gemt, null),
         svar = LS_get("ttSvar", {}),
         nu = Date.now();
@@ -4281,7 +4295,7 @@
             r = svar[s.e.id] || {};
           return om > PAAMIND - 15 && om <= PAAMIND + 75 && r.svar !== "ja" && r.grund !== "n";
         });
-      if (!brug && !skalFoelges(b, L, D)) return null;
+      if (!brug && !skalFoelges(b, L, D) && !kandidatPris(b, K, D)) return null;
       return bogSpoerg(b);
     }
     // ---------- 9.34: lukkeodds (Philip 26/12 2026) ----------
@@ -4505,6 +4519,16 @@
       });
     }
     // Regner reglerne, tegner panelet og sender nye spil. Giver de svar, der stadig ventes paa
+    // Kandidaterne i TT Cup uden de kampe, der allerede er et rigtigt spil
+    function tcKandidater(d, p, type) {
+      var regel = {};
+      d.concat(p).forEach(function (s) {
+        regel[s.e.id] = 1;
+      });
+      return cupKandidater(LIG[0], regel).filter(function (s) {
+        return !type || s.type === type;
+      });
+    }
     function runde(e, foerste) {
       var svar = [];
       LIG = e;
@@ -4524,10 +4548,11 @@
         .then(function () {
           // ogsaa i de senere runder: en reserve i Liga Pro kan give et nyt spil
           var L = d.concat(b, p, c, f),
-            igen = foerste ? L.filter(manglerPris).filter(tidTilSoeg) : [];
+            igen = foerste ? L.filter(manglerPris).filter(tidTilSoeg) : [],
+            K = resDB ? tcKandidater(d, p, "TCA") : [];
           svar = Object.keys(BOG)
             .map(function (n) {
-              return bogHent(BOG[n], L, igen);
+              return bogHent(BOG[n], L, igen, K);
             })
             .concat(foerste ? lpHent(e, igen) : null)
             .filter(Boolean);
@@ -4538,11 +4563,7 @@
             c.concat(f, b).forEach(function (s) {
               if (!vises(s) && ("notstarted" === s.e.st || ligeStartet(s))) gemSpil(s, LIG);
             });
-            var regel = {};
-            d.concat(p).forEach(function (s) {
-              regel[s.e.id] = 1;
-            });
-            cupKandidater(LIG[0], regel).forEach(function (s) {
+            tcKandidater(d, p).forEach(function (s) {
               gemSpil(s, LIG);
             });
           } catch (x) {
