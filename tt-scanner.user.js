@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.36.0
+// @version      9.36.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -505,6 +505,7 @@
         for (var i = 0; i <= nr;) {
           if (!hel(i)) i++;
           else if (nr < i + 6) return true;
+          else if (L[i + 6].t - L[i + 5].t > 3600) i += 6; // uden finaler: videre til den naeste pulje
           else if (nr < i + 8) return false;
           else i += hel(i + 8) ? 8 : 7;
         }
@@ -1995,7 +1996,16 @@
       return ud;
     }
 
+    // En walkover er slut, men uden et eneste saet. Kampen blev aldrig spillet og maa ikke taelle med i en pulje
+    function walkover(g) {
+      return g.st === "finished" && !g.hc && !g.ac;
+    }
     function classify(e) {
+      e = e.map(function (l) {
+        return l.filter(function (g) {
+          return !walkover(g);
+        });
+      });
       var LISTER = e;
       var n = e[0],
         i = e[1],
@@ -2226,7 +2236,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.36.0", // samme som @version
+      t = "9.36.1", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
