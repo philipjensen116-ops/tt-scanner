@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.37.0
+// @version      9.38.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -505,7 +505,8 @@
         for (var i = 0; i <= nr;) {
           if (!hel(i)) i++;
           else if (nr < i + 6) return true;
-          else if (L[i + 6].t - L[i + 5].t > 3600) i += 6; // uden finaler: videre til den naeste pulje
+          else if (L[i + 6].t - L[i + 5].t > 3600)
+            i += 6; // uden finaler: videre til den naeste pulje
           else if (nr < i + 8) return false;
           else i += hel(i + 8) ? 8 : 7;
         }
@@ -2236,7 +2237,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.37.0", // samme som @version
+      t = "9.38.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4299,16 +4300,19 @@
       return bogSpoerg(b);
     }
     // ---------- 9.34: lukkeodds (Philip 26/12 2026) ----------
-    // Sendte spil foelges frem til kampstart, ogsaa dem Philip har svaret paa: hver halve time, hvert 10. minut den sidste time og een
+    // Sendte spil foelges frem til kampstart, ogsaa dem Philip har svaret paa: hver halve time, hvert 10. minut den sidste time, hvert 2. minut de sidste 20 min. (se taet) og een
     // gang inden for de sidste 100 sekunder. En laesning gaelder alle spil paa siden, saa flere spil giver ikke flere faner
     function skalFoelges(b, L, D) {
       var nu = Date.now(),
-        alder = (nu - Math.max((D && D.at) || 0, b.spurgt)) / 1e3;
+        alder = (nu - Math.max((D && D.at) || 0, b.spurgt)) / 1e3,
+        // Danske Spil, Bet25 og Unibet laeses hvert 2. minut de sidste 20 minutter (Philip 27/12 2026). Merkur og Casinohouse goer ikke:
+        // de er langsomme, og alle sider paa een gang giver for mange faner. Svarede siden ikke sidst, ventes der 10 minutter
+        taet = /^tt(DS|BE|UB)/.test(b.gemt) && !(b.spurgt && nu - b.spurgt > 3e4 && b.spurgt > ((D && D.at) || 0) + 5e3);
       return L.some(function (s) {
         if (!b.liga[s.type] || "notstarted" !== s.e.st || !vises(s) || regelPause(s.type)) return false;
         if (!sendt("ny|" + s.e.id + "|" + s.type) || sendt("nej|" + s.e.id)) return false;
         var om = s.e.t - nu / 1e3;
-        return om > 0 && (om <= 100 || alder > (om <= 3600 ? 570 : 1770));
+        return om > 0 && (om <= 100 || alder > (om <= 1200 && taet ? 110 : om <= 3600 ? 570 : 1770));
       });
     }
     // Hver ny aflaesning foer kampstart gemmes med spillet. Staar prisen stille, flyttes kun tidspunktet for den sidste, saa listen
@@ -4336,6 +4340,81 @@
         nyt = true;
       });
       return nyt;
+    }
+    // ---------- 9.38: besked ved usaedvanligt oddsfald (Philip 27/12 2026) ----------
+    // Kun sendte spil, for kun de foelges. Chancen regnes uden bookmakerens margin. Falder oddset paa en af spillerne, saa chancen stiger
+    // mindst ODDSFALD fra det laveste, vi har set hos samme bookmaker, kommer der en besked: hoejst en pr. spiller pr. spil.
+    // FALDSIGNAL: Merkur og Unibet (kunLuk) maa udloese beskeden, men naevnes aldrig som et sted at spille
+    var ODDSFALD = 0.1,
+      FALDSIGNAL = true;
+    function chance(y) {
+      return y[2] / (y[1] + y[2]);
+    }
+    function fald(x, vores) {
+      var bedst = null,
+        nu = Date.now() / 1e3;
+      Object.keys(x.forlob || {}).forEach(function (k) {
+        var A = x.forlob[k],
+          ny = A[A.length - 1],
+          p = function (y) {
+            return vores ? chance(y) : 1 - chance(y);
+          };
+        if ((!FALDSIGNAL && (k === "mb" || k === "ub")) || A.length < 2 || nu - ny[0] > 900) return;
+        var fra = A.reduce(function (a, y) {
+            return p(y) < p(a) ? y : a;
+          }),
+          d = p(ny) - p(fra);
+        if (d >= ODDSFALD && (!bedst || d > bedst.d)) bedst = { k: k, fra: fra, ny: ny, d: d };
+      });
+      return bedst;
+    }
+    function oddsFald(s) {
+      var x = spilIdx[s.e.id + "|" + s.type],
+        nu = Date.now() / 1e3;
+      if (!x || !x.forlob || "notstarted" !== s.e.st || s.e.t <= nu) return;
+      [true, false].forEach(function (vores) {
+        var n = "fald|" + s.e.id + "|" + s.type + (vores ? "|1" : "|2"),
+          f = !sendt(n) && fald(x, vores);
+        if (!f) return;
+        var i = vores ? 1 : 2,
+          mod = s.pickHome ? s.e.an : s.e.hn,
+          pris = function (o) {
+            return o.toFixed(2);
+          },
+          linjer = [bogNavn(f.k) + ": " + pris(f.fra[i]) + " → " + pris(f.ny[i]) + (f.k === "mb" || f.k === "ub" ? " (kun et signal)" : "")],
+          andre = ["ds", "be", "ch"]
+            .filter(function (k) {
+              var A = x.forlob[k];
+              return k !== f.k && A && nu - A[A.length - 1][0] <= 900;
+            })
+            .map(function (k) {
+              return { k: k, y: x.forlob[k][x.forlob[k].length - 1] };
+            }),
+          min = trinFor(s)[0][0];
+        if (vores) {
+          // prisen haenger, naar chancen hos bookmakeren stadig er mindst halvt saa langt fra den nye som selve faldet
+          var haenger = andre.filter(function (a) {
+            return chance(f.ny) - chance(a.y) >= f.d / 2;
+          });
+          haenger.forEach(function (a) {
+            linjer.push("✅ " + bogNavn(a.k) + " har stadig " + pris(a.y[1]) + (a.y[1] < min ? " (under minimum " + pris(min) + ")" : ""));
+          });
+          andre.forEach(function (a) {
+            if (haenger.indexOf(a) < 0) linjer.push(bogNavn(a.k) + ": " + pris(a.y[1]));
+          });
+          if (!haenger.length) linjer.push("Ingen af de sider, vi læser, har den gamle pris. Tjek selv Marathonbet.");
+        } else {
+          linjer.push("⚠️ Det er modstanderen, der falder. Vores spil er på " + s.pick);
+          linjer.push(bogNavn(f.k) + " på " + s.pick + ": " + pris(f.fra[1]) + " → " + pris(f.ny[1]));
+        }
+        var r = LS_get("ttSvar", {})[s.e.id];
+        if (r && r.svar === "ja") linjer.push("👍 Du har allerede taget spillet" + (r.fik ? " til " + pris(r.fik) : ""));
+        j(
+          n,
+          "📉 Odds falder: " + (vores ? s.pick : mod) + " · kl. " + R(s.e.t),
+          regelNavn(s) + ", " + s.e.hn + " – " + s.e.an + "\n\n" + linjer.join("\n"),
+        );
+      });
     }
     // Er bogen allerede ved at blive laest, venter alle paa det samme svar
     function bogSpoerg(b) {
@@ -4767,6 +4846,11 @@
                 tekst = spilTekst(e);
               friske[e.e.id + "|" + navn] = iDag[e.e.id + "|" + navn] = { type: e.type, tekst: tekst, pick: e.pick, s: e };
               j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst, stille);
+              try {
+                oddsFald(e);
+              } catch (x) {
+                fejlet(x);
+              }
             }
           }),
             (document.getElementById("tt9-time").textContent =
