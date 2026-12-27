@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.38.0
+// @version      9.38.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2237,7 +2237,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.38.0", // samme som @version
+      t = "9.38.1", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2470,7 +2470,15 @@
         );
       }
       aabnResultater();
-      (V(), (window.__ttScanTimer9 = setInterval(V, 6e4)));
+      var takt = function (mindst) {
+        return function () {
+          if (Date.now() - sidstTik > mindst) V();
+        };
+      };
+      (V(), (window.__ttScanTimer9 = setInterval(takt(45e3), 6e4)));
+      // I en skjult fane vaekker Chrome kun timere en gang i minuttet, og en timer paa praecis 60 sekunder rammer tit kun hvert andet
+      // (set 27/12 2026: scanning kl. 19.07.27, 19.09.27, 19.11.27). Denne er kortere og naar derfor hvert minut
+      setInterval(takt(57e3), 2e4);
       lyt();
     }
     function g() {
@@ -3378,7 +3386,7 @@
                 (o = !0);
             }),
           (slut(e, n) || (o && Date.now() - r.at > 5e4)) && r && (r.at = 0),
-          Promise.all([_(t[0], 36e5), _(t[1], 3e5), _(t[2], 36e5)]).then(function (q) {
+          Promise.all([_(t[0], 36e5), _(t[1], e === 19041 ? 11e4 : 3e5), _(t[2], 36e5)]).then(function (q) {
             var lister = [0, 1, 2]
               .map(function (x) {
                 return { at: (p.day[t[x]] || {}).at || 0, j: q[x] };
@@ -4537,7 +4545,12 @@
               })
               .join(", "),
         ];
-      if ("notstarted" !== s.e.st) linjer.push("⚡ Kampen er lige startet. Spil kun, hvis prisen stadig er over minimum");
+      if ("notstarted" !== s.e.st)
+        linjer.push(
+          "⚡ Kampen er i gang" +
+            (s.e.ns ? " (1. sæt: " + (s.pickHome ? s.e.ns : s.e.ns.slice().reverse()).join("-") + " til " + s.pick + ")" : "") +
+            ". Odds fra før start gælder ikke. Spil kun, hvis liveprisen er over minimum",
+        );
       linjer = linjer.concat(modstander(s).split("\n").filter(Boolean), bogLinjer(s, trin, "R1" === t || n.hcp));
       if ("R1" === t) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Spilles sammen med kampvinder");
       else if (n.hcp)
@@ -4845,7 +4858,12 @@
               var navn = regelNavn(e),
                 tekst = spilTekst(e);
               friske[e.e.id + "|" + navn] = iDag[e.e.id + "|" + navn] = { type: e.type, tekst: tekst, pick: e.pick, s: e };
-              j("ny|" + e.e.id + "|" + e.type, "🏓 " + navn + " · kl. " + R(e.e.t), tekst, stille);
+              j(
+                "ny|" + e.e.id + "|" + e.type,
+                "🏓 " + navn + " · kl. " + R(e.e.t) + ("notstarted" === e.e.st ? "" : " ⚡ KAMPEN ER I GANG"),
+                tekst,
+                stille,
+              );
               try {
                 oddsFald(e);
               } catch (x) {
