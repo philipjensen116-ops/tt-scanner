@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.38.1
+// @version      9.38.2
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2237,7 +2237,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.38.1", // samme som @version
+      t = "9.38.2", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4621,6 +4621,18 @@
         return !type || s.type === type;
       });
     }
+    // Kommer en tidligere kamp foerst senere paa listen, kan en kamp i TT Elite skifte mellem ② og E32, efter den er sendt. Den beholder
+    // den regel, den blev sendt med, saa den ikke kommer igen (Rudomina 27/12 2026). Er det nu den anden spiller, sendes den stadig
+    function sammeRegel(s) {
+      var anden = { EK: "E32", E32: "EK" }[s.type];
+      if (!anden || sendt("ny|" + s.e.id + "|" + s.type) || !sendt("ny|" + s.e.id + "|" + anden)) return;
+      if (
+        LS_get("ttLog", []).some(function (x) {
+          return x.id === s.e.id && x.type === anden && x.pick === s.pick;
+        })
+      )
+        s.type = anden;
+    }
     function runde(e, foerste) {
       var svar = [];
       LIG = e;
@@ -4630,12 +4642,13 @@
         p = q.p,
         c = q.c,
         f = q.f,
-        b = q.b,
-        S = d.concat(b, p, c, f).map(function (e) {
-          return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
-            e.o = e.e.skift ? null : t; // Sofascores odds hoerer til den gamle modstander
-          });
+        b = q.b;
+      b.forEach(sammeRegel);
+      var S = d.concat(b, p, c, f).map(function (e) {
+        return H(e.e.id, "inprogress" === e.e.st).then(function (t) {
+          e.o = e.e.skift ? null : t; // Sofascores odds hoerer til den gamle modstander
         });
+      });
       return Promise.all(S)
         .then(function () {
           // ogsaa i de senere runder: en reserve i Liga Pro kan give et nyt spil
