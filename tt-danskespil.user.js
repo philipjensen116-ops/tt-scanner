@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.14.0
+// @version      1.15.0
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s, Casinohouses og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros og TT Elites egne sider og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -339,6 +339,67 @@
       });
   }
 
+  // ---------- 1.15: Casinohouses linjer på samlede point i TT Elite (Philip 28/12 2026) ----------
+  // Kun til at efterprøve over/under senere: ingen beskeder, og scanneren bruger dem ikke. Hver aflæsning før planlagt start gemmes i
+  // IndexedDB "tt_point", "linjer": { n: "<start>|<hjemme>|<ude>", t, h, a, o: [hjemme, ude], L: [[sekunder, linje, over, under]] }.
+  // Står linjen stille, flyttes kun tidspunktet for den sidste. Kører scanneren her i browseren, læses siden mindst hver halve time
+  function pointGem(D) {
+    var K = ((D && D.kampe) || []).filter(function (k) {
+      return k.l === "TE" && k.p && D.at / 1e3 <= k.t;
+    });
+    if (!K.length) return;
+    var q = indexedDB.open("tt_point", 1);
+    q.onupgradeneeded = function () {
+      q.result.createObjectStore("linjer", { keyPath: "n" }).createIndex("t", "t");
+    };
+    q.onsuccess = function () {
+      var db = q.result,
+        x = db.transaction("linjer", "readwrite"),
+        S = x.objectStore("linjer");
+      x.oncomplete = x.onabort = function () {
+        db.close();
+      };
+      K.forEach(function (k) {
+        var n = [k.t, k.h, k.a].join("|"),
+          g = S.get(n);
+        g.onsuccess = function () {
+          var r = g.result || { n: n, t: k.t, h: k.h, a: k.a, L: [] },
+            ny = [Math.round(D.at / 1e3)].concat(k.p),
+            i = r.L.length - 1,
+            ens = function (y) {
+              return y && y.slice(1).join() === k.p.join();
+            };
+          if (i >= 0 && ny[0] <= r.L[i][0]) return;
+          r.o = k.o;
+          if (ens(r.L[i]) && ens(r.L[i - 1])) r.L[i] = ny;
+          else r.L.push(ny);
+          S.put(r);
+        };
+      });
+    };
+  }
+  function pointlinjer() {
+    var tal = function (n, felt) {
+      try {
+        var v = JSON.parse(localStorage.getItem(n) || "0");
+        return +(felt ? v && v[felt] : v) || 0;
+      } catch (e) {
+        return 0;
+      }
+    };
+    document.addEventListener("ttCHklarpol", function () {
+      try {
+        pointGem(JSON.parse(localStorage.getItem("ttCHpol") || "null"));
+      } catch (e) {}
+    });
+    setInterval(function () {
+      var nu = Date.now();
+      if (nu - tal("ttHeartbeat", "t") > 18e4 || nu - Math.max(tal("ttCHpol", "at"), tal("ttPointSpurgt")) < 18e5) return;
+      localStorage.setItem("ttPointSpurgt", String(nu));
+      document.dispatchEvent(new Event("ttCHhentpol"));
+    }, 6e4);
+  }
+
   // På Sofascore: læg de seneste odds, hvor scanneren kan læse dem
   if (location.hostname === "www.sofascore.com") {
     var fane = null,
@@ -409,6 +470,7 @@
     Object.keys(CHSIDE).forEach(function (land) {
       enSide("ch", land, "https://www.casinohouse.dk/betting?page=championship&championshipIds=" + CHSIDE[land] + "&periodType=0");
     });
+    pointlinjer();
     Object.keys(UBSIDE).forEach(function (land) {
       enSide("ub", land, "https://www.unibet.dk" + UBROD + UBSIDE[land] + "/all/matches");
     });
@@ -576,10 +638,21 @@
     T.forEach(function (x, i) {
       var m = /^(\d\d)\/(\d\d) • (\d\d):(\d\d)$/.exec(x),
         liga = m && mbLiga(T[i + 1] || ""),
-        j = i + (T[i + 2] === "Live" ? 3 : 2);
+        j = i + (T[i + 2] === "Live" ? 3 : 2),
+        p = null;
       if (!liga || T[j + 2] !== "1" || !tal.test(T[j + 3]) || T[j + 4] !== "2" || !tal.test(T[j + 5])) return; // lukket marked
       var t = tidspunkt(m, [0, m[3], m[4]], nu);
-      if (t > nu - 6e5 && t < nu + 144e5) ud.push({ l: liga, h: T[j], a: T[j + 1], o: [+T[j + 3], +T[j + 5]], t: t / 1e3 });
+      // samlede point: "Over 75.5", 1.83, "Under 75.5", 1.83. Er markedet lukket eller linjerne forskellige, gemmes ingen linje
+      for (var k = j + 6; k < j + 9 && !p; k++) {
+        var o = /^Over (\d+\.5)$/.exec(T[k] || ""),
+          u = /^Under (\d+\.5)$/.exec(T[k + 2] || "");
+        if (o && u && o[1] === u[1] && tal.test(T[k + 1]) && tal.test(T[k + 3])) p = [+o[1], +T[k + 1], +T[k + 3]];
+      }
+      if (t > nu - 6e5 && t < nu + 144e5) {
+        var kamp = { l: liga, h: T[j], a: T[j + 1], o: [+T[j + 3], +T[j + 5]], t: t / 1e3 };
+        if (p) kamp.p = p;
+        ud.push(kamp);
+      }
     });
     return ud;
   }
