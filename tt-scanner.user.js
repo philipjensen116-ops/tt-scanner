@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.42.0
+// @version      9.42.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2246,7 +2246,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.42.0", // samme som @version
+      t = "9.42.1", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4144,7 +4144,10 @@
     // ttTEny: { "<eget id>": { id, t, h, a, hn, an, kilde } }, kun meldte kampe
     var TEEGNE = 1e9,
       TELISTER = ["bepol", "ds", "ubpol", "chpol", "mbpol"],
-      TEFREM = 3600;
+      TEFREM = 3600,
+      // Slaaet fra 28/12 2026: bookmakernes lister mangler kampe, der er begyndt, og nogle, der kommer. Saa regnes hviletiden forkert, og
+      // Szurlej og Skorski blev sendt uden at opfylde reglen. Spil, der er meldt, foelges stadig til resultatet
+      TEBOG = false;
     function teNye(liste) {
       var S = LS_get("ttTEny", {}),
         foer = JSON.stringify(S),
@@ -4189,7 +4192,7 @@
             return d < 1200 && (g.h === x.h || g.a === x.h || g.h === x.a || g.a === x.a);
           });
         };
-      TELISTER.forEach(function (n) {
+      (TEBOG ? TELISTER : []).forEach(function (n) {
         var D = LS_get(BOG[n].gemt, null);
         if (!D || !D.kampe || Date.now() - D.at > 9e5) return;
         D.kampe.forEach(function (k) {
@@ -4277,6 +4280,7 @@
     function teProgram(b, D) {
       var nu = Date.now();
       return (
+        TEBOG &&
         (b === BOG.bepol || b === BOG.ds) &&
         nu - Math.max((D && D.at) || 0, b.spurgt) > 57e4 &&
         LIG[1].some(function (g) {
