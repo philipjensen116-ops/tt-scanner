@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.43.0
+// @version      9.43.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2250,7 +2250,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.43.0", // samme som @version
+      t = "9.43.1", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -3221,47 +3221,48 @@
       return (
         "R1" === e.type
           ? (t = n
-              ? "<b>Situation:</b> 1-1-spiller (kæmper for at gå videre) mod en 0-2-spiller, der ofte giver op, når han er ude. Få spil, så ROI er usikker. Almindelig R1: <b>+20 %</b>"
-              : "<b>Situation:</b> 1-1-spiller (kæmper for at gå videre) mod 0-2-spiller (allerede ude). <b>ROI +20 %</b> over 3 år (ca. 2.500 spil, rettede tal)")
+              ? "<b>Situation:</b> 1-1-spiller (kæmper for at gå videre) mod en 0-2-spiller, der ofte giver op, når han er ude. Få spil, så ROI er usikker. Almindelig R1: <b>ca. +20 %</b> fra odds 1,60"
+              : "<b>Situation:</b> 1-1-spiller (kæmper for at gå videre) mod 0-2-spiller (allerede ude). <b>ROI ca. +20 %</b> fra odds 1,60 (±5, 1.767 spil). Mod en modstander med stærk tabshistorik <b>ca. +30 %</b> fra 1,50 (±8, 455 spil)")
           : "R2" === e.type
             ? (t = n
-                ? "<b>Situation:</b> begge allerede videre (2-0), og hjemmespilleren er opgiver. R2 fra odds 2,00: <b>ROI +16 %</b> (294 spil, rettede tal). Opgiver-tillægget: for lidt data endnu"
-                : "<b>Situation:</b> begge allerede videre (2-0), spil udespilleren. <b>ROI +16 % fra odds 2,00</b> (294 spil, rettede tal). Under 2,00 giver den ca. 0")
+                ? "<b>Situation:</b> begge allerede videre (2-0), og hjemmespilleren er opgiver. R2 fra odds 2,00: <b>ROI ca. +15 %</b> (±13, 294 spil). Opgiver-tillægget: for lidt data endnu"
+                : "<b>Situation:</b> begge allerede videre (2-0), spil udespilleren. <b>ROI ca. +15 %</b> fra odds 2,00 (±13, 294 spil). Under 2,00 giver den ca. 0")
             : "G02" === e.type
-              ? (t = "<b>Situation:</b> opgiver står 0-2 (ude) mod en 2-0-spiller. ROI: for lidt data endnu (41 spil, 76 % vundet)")
+              ? (t =
+                  "<b>Situation:</b> opgiver står 0-2 (ude) mod en 2-0-spiller. <b>ROI ca. +44 %</b> fra odds 1,50 (kun 59 spil, 80 % vundet). Nok for højt, fordi opgiverne er udvalgt efter deres resultater")
               : "G21" === e.type
                 ? (t =
-                    "<b>Situation:</b> opgiver står 2-0 (videre) mod en 1-1-spiller, der kæmper for at gå videre. ROI: for lidt data endnu (80 spil, 61 % vundet)")
+                    "<b>Situation:</b> opgiver står 2-0 (videre) mod en 1-1-spiller, der kæmper for at gå videre. <b>ROI ca. +31 %</b> fra odds 1,75 (kun 81 spil, 64 % vundet), men kun ca. +9 % siden nov. 2025. Nok for højt, fordi opgiverne er udvalgt efter deres resultater")
                 : "E32" === e.type
                   ? (t =
-                      "<b>Situation:</b> omkamp i samme pulje; taberen fra første møde (3-2) har haft 2 kampe kortere pause. Vundet 58–61 % hvert år (ca. 1.600 kampe). <b>ROI ca. +27 %</b> (kun 53 spil med odds)")
+                      "<b>Situation:</b> omkamp i samme pulje; taberen fra første møde (3-2) har haft 2 kampe kortere pause. Vundet 58–61 % hvert år (ca. 1.600 kampe). <b>ROI ca. +21 %</b> fra odds 1,80 (±15, 236 spil, regnet sammen med TT Elite ②)")
                   : "EK" === e.type
                     ? (t =
-                        "<b>Situation:</b> omkamp samme dag; spilleren tabte første møde 2-3 og har haft kortest pause. Vundet 58–60 % hvert år (ca. 10.000 kampe). ROI foreløbig +24 % (276 spil med odds, usikkert)")
+                        "<b>Situation:</b> omkamp samme dag; spilleren tabte første møde 2-3 og har haft kortest pause. Vundet 58–60 % hvert år (ca. 10.000 kampe). <b>ROI ca. +22 %</b> fra odds 1,85 (±19, 160 spil med odds)")
                     : "S5" === e.type
                       ? (t =
-                          "<b>Situation:</b> sidste puljekamp; 2-1-spiller (kæmper for at gå videre) mod 0-3-spiller (ude). <b>ROI +15 %</b> (203 spil, holdt i begge halvår)")
+                          "<b>Situation:</b> sidste puljekamp; 2-1-spiller (kæmper for at gå videre) mod 0-3-spiller (ude). <b>ROI ca. −1 %</b> (kun 32 spil med odds). Tælles kun, spilles ikke")
                       : "LS" === e.type
                         ? (t =
-                            "<b>Situation:</b> samme stilling i sidste puljekamp (begge i finalen eller begge i bronzekampen) – udespilleren har vundet langt oftere siden dec. 2025. <b>ROI +34,5 %</b> (698 spil med odds, positiv i alle kvartaler). Nyt mønster – kan vende")
+                            "<b>Situation:</b> samme stilling i sidste puljekamp (begge i finalen eller begge i bronzekampen) – spil på udespilleren. <b>ROI ca. −8 til −12 %</b> på rettede tal; det gamle høje tal skyldtes en fejl i Sofascores historik. Tælles kun, spilles ikke")
                         : "LR1" === e.type
                           ? (t =
-                              "<b>Situation:</b> 1-1-spiller (kæmper for finalen) mod 0-2-spiller. Vundet 59 % (rettede tal). <b>ROI +11 %</b> (1.075 spil med odds)")
+                              "<b>Situation:</b> 1-1-spiller (kæmper for finalen) mod 0-2-spiller. Vundet ca. 58 % (rettede tal). <b>ROI ca. +10 %</b> fra odds 1,60 (±6, 1.154 spil med odds)")
                           : "LS5" === e.type
                             ? (t =
-                                "<b>Situation:</b> 5-mandspulje, sidste kamp: 2-1-spiller mod 0-3-spiller (ude). Vundet ca. 66 %. ROI ca. +31 % (170 spil, usikkert)")
+                                "<b>Situation:</b> 5-mandspulje, sidste kamp: 2-1-spiller mod 0-3-spiller (ude). Vundet ca. 66 %. <b>ROI ca. +16 %</b> fra odds 1,60 (±16, 152 spil, usikkert)")
                             : "LR30" === e.type
                               ? (t =
                                   "<b>Situation:</b> finale/bronze mod samme modstander, som han slog 3-0 i puljen. Vundet 62 % (4.780 kampe, forv. 52 %), svagere i 2026 (ca. 58 %). ROI: ikke målt endnu")
                               : "LH" === e.type
                                 ? (t =
-                                    "<b>Situation:</b> hjemmespilleren har lige spillet en pulje, modstanderen har ikke spillet i dag. Vundet 64–68 %. <b>ROI ca. +13 %</b> (488 spil med odds, plus alle år)")
+                                    "<b>Situation:</b> hjemmespilleren har lige spillet en pulje, modstanderen har ikke spillet i dag. Vundet 64–68 %. <b>ROI ca. +16 %</b> fra odds 1,40 (±8, 455 spil med odds), men faldende: ca. +8 % i 2026")
                                 : "LV" === e.type
                                   ? (t =
-                                      "<b>Situation:</b> udespilleren vandt sin sidste kamp 3-0, hjemmespilleren tabte sin 0-3. Vundet 64 % (1.281 kampe). <b>ROI ca. +10–14 %</b> (687 spil med odds, plus i alle tre perioder)")
+                                      "<b>Situation:</b> udespilleren vandt sin sidste kamp 3-0, hjemmespilleren tabte sin 0-3. Vundet 64 % (1.281 kampe). <b>ROI ca. +11 %</b> fra odds 1,40 (±7, 674 spil med odds)")
                                   : "SR32" === e.type &&
                                     (t =
-                                      "<b>Situation:</b> finale/bronze mod samme modstander, som vandt 3-2 i puljen. Taberen vinder omkampen 57–58 %, når han ikke har haft længst hvile (2.446 kampe). Overskud fra ca. 1,75 (ingen odds på Sofascore)"),
+                                      "<b>Situation:</b> finale/bronze mod samme modstander, som vandt 3-2 i puljen. Taberen vinder omkampen 57–58 %, når han ikke har haft længst hvile (2.446 kampe). Nulpunkt ved odds ca. 1,75. ROI: ikke målt endnu (ingen odds på Sofascore)"),
         t ? '<br><span style="opacity:.75;font-size:11px">' + t + "</span>" : ""
       );
     }
