@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.39.0
+// @version      9.40.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -702,6 +702,7 @@
       return MULMODE.indexOf(v) >= 0 ? v : "fra";
     }
     function link(e) {
+      if (e.egen && e.id >= TEEGNE) return "\nhttps://www.sofascore.com/table-tennis#id:" + e.id;
       if (e.egen) return "\nhttps://tt.league-pro.com/en/tournaments#id:" + e.id;
       return e.slug && e.cid ? "\nhttps://www.sofascore.com/table-tennis/match/" + e.slug + "/" + e.cid + "#id:" + e.id : "";
     }
@@ -988,6 +989,7 @@
         skjulte = {};
       lig.forEach(function (ev, k) {
         if (k === 3) ev = lpSammeId(ev);
+        if (k === 1) ev = lpSammeId(ev, LS_get("ttTEny", {}));
         ev.forEach(function (e) {
           kendt[e.id] = e;
         });
@@ -2238,7 +2240,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.39.0", // samme som @version
+      t = "9.40.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4010,6 +4012,154 @@
           return x.t - y.t || x.id - y.id;
         });
     }
+    // ---------- 9.40: TT Elite-kampe, Sofascore mangler ----------
+    // Sofascore opretter nogle kampe i TT Elite foerst, naar de er i gang (Wydmuch, Zielinski og Konopka 27-28/12 2026). Bookmakerne har dem
+    // en time eller mere foer, og deres lister bliver laest i forvejen. Kampene indtil en time frem faar et eget id over TEEGNE, og er spillet
+    // meldt, beholder kampen det id, naar Sofascore opretter den. Kampe, der ikke er meldt, bygges paa ny af listerne hver gang.
+    // Alle fem lister bruges: mangler en kamp imellem, regnes hviletiden forkert
+    // ttTEny: { "<eget id>": { id, t, h, a, hn, an, kilde } }, kun meldte kampe
+    var TEEGNE = 1e9,
+      TELISTER = ["bepol", "ds", "ubpol", "chpol", "mbpol"],
+      TEFREM = 3600;
+    function teNye(liste) {
+      var S = LS_get("ttTEny", {}),
+        foer = JSON.stringify(S),
+        nu = Date.now() / 1e3,
+        navne = {},
+        ny = {};
+      Object.keys(S).forEach(function (n) {
+        if (nu - S[n].t > 129600) delete S[n];
+      });
+      // kun spillere, der er i gang i dag: reglerne kraever, at begge har spillet
+      liste.forEach(function (g) {
+        if (Math.abs(g.t - nu) > 43200) return;
+        navne[g.h] = g.hn;
+        navne[g.a] = g.an;
+      });
+      liste = lpSammeId(liste, S);
+      var spiller = function (navn) {
+          var find = function (loest) {
+              return Object.keys(navne)
+                .filter(function (p) {
+                  return sammeNavn(navne[p], navn, loest);
+                })
+                .map(Number);
+            },
+            r = find();
+          if (!r.length) r = find(1);
+          return r.length === 1 ? r[0] : 0; // to med samme navn: hellere ingen kamp end en forkert
+        },
+        // en ukendt modstander faar et negativt id: kampen kan ikke blive et spil, men taeller med i hviletiden
+        ukendt = function (navn) {
+          return -navneDele(navn)
+            .join(" ")
+            .split("")
+            .reduce(function (a, c) {
+              return (a * 31 + c.charCodeAt(0)) % 1e9;
+            }, 7);
+        },
+        findes = function (x, L) {
+          return L.some(function (g) {
+            var d = Math.abs(g.t - x.t);
+            if (sammePar(g, x)) return d < 1500 || (g.st === "notstarted" && d < 2700);
+            return d < 1200 && (g.h === x.h || g.a === x.h || g.h === x.a || g.a === x.a);
+          });
+        };
+      TELISTER.forEach(function (n) {
+        var D = LS_get(BOG[n].gemt, null);
+        if (!D || !D.kampe || Date.now() - D.at > 9e5) return;
+        D.kampe.forEach(function (k) {
+          if (k.l !== "TE" || k.t <= nu || k.t > nu + TEFREM) return;
+          var x = { h: spiller(k.h), a: spiller(k.a), t: k.t, kilde: bogNavn(n) },
+            hel = Math.round(k.t / 300) * 300;
+          if ((!x.h && !x.a) || x.h === x.a) return;
+          x.h = x.h || ukendt(k.h);
+          x.a = x.a || ukendt(k.a);
+          if (Math.abs(hel - k.t) <= 90) x.t = hel; // Danske Spil skriver 01.19, naar kampen er 01.20
+          var kendt = Object.keys(S).filter(function (m) {
+            return sammePar(S[m], x) && Math.abs(S[m].t - x.t) < 2700;
+          })[0];
+          if (kendt) {
+            if (!ny[kendt]) S[kendt].t = x.t; // kampen er flyttet
+            ny[kendt] = 1;
+            return;
+          }
+          var egne = Object.keys(ny)
+            .map(function (m) {
+              return ny[m];
+            })
+            .filter(function (y) {
+              return y !== 1;
+            });
+          if (x.t <= nu || findes(x, liste) || findes(x, egne)) return;
+          x.id = TEEGNE + (Math.floor(x.t / 60) % 1e5) * 1000 + (Math.abs(x.h + x.a) % 1000);
+          x.hn = navne[x.h] || k.h;
+          x.an = navne[x.a] || k.a;
+          ny[x.id] = x;
+        });
+      });
+      TENY = ny;
+      if (JSON.stringify(S) !== foer) LS_set("ttTEny", S);
+      return liste
+        .concat(
+          Object.keys(S)
+            .map(function (n) {
+              return S[n];
+            })
+            .concat(
+              Object.keys(ny)
+                .map(function (n) {
+                  return ny[n];
+                })
+                .filter(function (x) {
+                  return x !== 1;
+                }),
+            )
+            .filter(function (x) {
+              return nu - x.t < 7200 && !findes(x, liste);
+            })
+            .map(function (x) {
+              return {
+                id: x.id,
+                t: x.t,
+                st: x.t > nu ? "notstarted" : "inprogress",
+                h: x.h,
+                a: x.a,
+                hn: x.hn,
+                an: x.an,
+                w: null,
+                hc: null,
+                ac: null,
+                egen: 1,
+                kilde: x.kilde,
+              };
+            }),
+        )
+        .sort(function (x, y) {
+          return x.t - y.t || x.id - y.id;
+        });
+    }
+    // Er spillet meldt, huskes kampen, til Sofascore har den
+    var TENY = {};
+    function teHusk(s) {
+      var x = TENY[s.e.id];
+      if (!x || x === 1) return;
+      var S = LS_get("ttTEny", {});
+      if (S[x.id]) return;
+      S[x.id] = x;
+      LS_set("ttTEny", S);
+    }
+    // Bet25 og Danske Spil laeses hvert 10. minut, saa laenge der spilles TT Elite, ogsaa naar der ikke er et spil
+    function teProgram(b, D) {
+      var nu = Date.now();
+      return (
+        (b === BOG.bepol || b === BOG.ds) &&
+        nu - Math.max((D && D.at) || 0, b.spurgt) > 57e4 &&
+        LIG[1].some(function (g) {
+          return Math.abs(g.t - nu / 1e3) < 7200;
+        })
+      );
+    }
     // ---------- 9.26.1: resultatet fra Liga Pro ----------
     // Sofascore afslutter ikke altid en kamp, hvor en spiller er skiftet ud (Vejvoda - Pikous 25/12 2026). For meldte spil hentes
     // resultatet saa hos Liga Pro. Sofascores eget resultat gaar altid forud
@@ -4141,6 +4291,7 @@
     }
     // Linjen i beskeden om modstanderen
     function modstander(s) {
+      if (DSLIGA[s.type] === "TE" && s.e.egen) return "✅ Kampen er fundet hos " + s.e.kilde + ". Sofascore har den ikke endnu\n";
       if (DSLIGA[s.type] !== "LP") return afbudLinje(s.e);
       if (s.e.egen && !s.e.skift) return "✅ Kampen er hentet hos Liga Pro. Sofascore har den ikke endnu\n";
       if (s.e.skift) return "🔁 " + s.e.skift.til + " spiller i stedet for " + s.e.skift.fra + " · reglen holder stadig\n";
@@ -4305,7 +4456,7 @@
             r = svar[s.e.id] || {};
           return om > PAAMIND - 15 && om <= PAAMIND + 75 && r.svar !== "ja" && r.grund !== "n";
         });
-      if (!brug && !skalFoelges(b, L, D) && !kandidatPris(b, K, D)) return null;
+      if (!brug && !skalFoelges(b, L, D) && !kandidatPris(b, K, D) && !teProgram(b, D)) return null;
       return bogSpoerg(b);
     }
     // ---------- 9.34: lukkeodds (Philip 26/12 2026) ----------
@@ -4589,6 +4740,8 @@
             (s.e.ns ? " (1. sæt: " + (s.pickHome ? s.e.ns : s.e.ns.slice().reverse()).join("-") + " til " + s.pick + ")" : "") +
             ". Odds fra før start gælder ikke. Spil kun, hvis liveprisen er over minimum",
         );
+      if (sendtSent(s))
+        linjer.push("⚡ Kampen skulle være startet kl. " + R(s.e.t) + ". Odds fra før start gælder ikke. Spil kun, hvis liveprisen er over minimum");
       linjer = linjer.concat(modstander(s).split("\n").filter(Boolean), bogLinjer(s, trin, "R1" === t || n.hcp));
       if ("R1" === t) linjer.push("", "👉 " + s.pick + " −1,5 sæt (1u)", "Spilles sammen med kampvinder");
       else if (n.hcp)
@@ -4675,6 +4828,10 @@
     // spillet (Krupa 28/12 2026: besked kl. 00.26 om en kamp kl. 23.10). Nye spil sendes derfor hoejst 30 min. efter planlagt start: af 368
     // maalte kampe gik 4 i gang over 15 min. for sent og ingen over 30. Spil, der er sendt, fortsaetter som foer
     var GAMMEL = 18e5;
+    function sendtSent(s) {
+      var a = LS_get("ttAlerted", {})["ny|" + s.e.id + "|" + s.type];
+      return "notstarted" === s.e.st && s.e.t * 1e3 < Date.now() - 3e4 && (!a || a > s.e.t * 1e3);
+    }
     function ikkeGammel(s) {
       if ("notstarted" !== s.e.st || s.e.t * 1e3 >= Date.now() - GAMMEL || sendt("ny|" + s.e.id + "|" + s.type)) return true;
       if (vises(s) && !sendt("gl|" + s.e.id)) husk("gl|" + s.e.id); // den natlige kontrol skal ikke melde den som manglende
@@ -4921,9 +5078,14 @@
               var navn = regelNavn(e),
                 tekst = spilTekst(e);
               friske[e.e.id + "|" + navn] = iDag[e.e.id + "|" + navn] = { type: e.type, tekst: tekst, pick: e.pick, s: e };
+              teHusk(e);
               j(
                 "ny|" + e.e.id + "|" + e.type,
-                "🏓 " + navn + " · kl. " + R(e.e.t) + ("notstarted" === e.e.st ? "" : " ⚡ KAMPEN ER I GANG"),
+                "🏓 " +
+                  navn +
+                  " · kl. " +
+                  R(e.e.t) +
+                  ("notstarted" !== e.e.st ? " ⚡ KAMPEN ER I GANG" : sendtSent(e) ? " ⚡ SKULLE VÆRE STARTET" : ""),
                 tekst,
                 stille,
               );
@@ -4997,7 +5159,7 @@
               .then(function (e) {
                 var raa = e.map(samleDubletter),
                   klar = function () {
-                    return [raa[0], raa[1], raa[2], lpFaerdig(lpRet(lpNye(raa[3])))].map(udenSpoegelser);
+                    return [raa[0], teNye(raa[1]), raa[2], lpFaerdig(lpRet(lpNye(raa[3])))].map(udenSpoegelser);
                   };
                 // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Bet25, Casinohouse), regnes
                 // der igen, og beskederne rettes. Sofascore spoerges ikke igen imens
