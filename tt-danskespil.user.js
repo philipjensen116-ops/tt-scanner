@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.15.0
+// @version      1.16.0
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s, Casinohouses og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros og TT Elites egne sider og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -40,6 +40,8 @@
   var BESIDE = { pol: "tt-elite-series", cup: "tt-cup-(m)" },
     BEROD = "/sport/bordtennis/international/";
   var CHSIDE = { pol: 35507, cup: 5363 }; // Casinohouses numre for TT Elite og TT Cup
+  // Hele bordtennislisten (de næste ca. 20 kampe i alle ligaer). Kun til pointlinjer: scanneren bruger den ikke til odds
+  var CHALLE = "https://www.casinohouse.dk/betting?page=sport&sportId=77";
   var UBSIDE = { cze: "czech_republic", pol: "tt_elite_series", cup: "tt_cup" },
     UBROD = "/betting/sports/filter/table_tennis/",
     UBLIGA = { cze: "LP", pol: "TE", cup: "TC" };
@@ -339,13 +341,14 @@
       });
   }
 
-  // ---------- 1.15: Casinohouses linjer på samlede point i TT Elite (Philip 28/12 2026) ----------
+  // ---------- 1.15: Casinohouses linjer på samlede point i TT Elite, fra 1.16 også TT Cup og Setka (Philip 28/12 2026) ----------
   // Kun til at efterprøve over/under senere: ingen beskeder, og scanneren bruger dem ikke. Hver aflæsning før planlagt start gemmes i
-  // IndexedDB "tt_point", "linjer": { n: "<start>|<hjemme>|<ude>", t, h, a, o: [hjemme, ude], L: [[sekunder, linje, over, under]] }.
+  // IndexedDB "tt_point", "linjer": { n: "<start>|<hjemme>|<ude>", t, h, a, o: [hjemme, ude], L: [[sekunder, linje, over, under]], l: liga }.
+  // l er "TE", "TC" eller "SE". Mangler l, er kampen gemt før 1.16 og er TT Elite.
   // Står linjen stille, flyttes kun tidspunktet for den sidste. Kører scanneren her i browseren, læses siden mindst hver halve time
   function pointGem(D) {
     var K = ((D && D.kampe) || []).filter(function (k) {
-      return k.l === "TE" && k.p && D.at / 1e3 <= k.t;
+      return /^(TE|TC|SE)$/.test(k.l) && k.p && D.at / 1e3 <= k.t;
     });
     if (!K.length) return;
     var q = indexedDB.open("tt_point", 1);
@@ -371,6 +374,7 @@
             };
           if (i >= 0 && ny[0] <= r.L[i][0]) return;
           r.o = k.o;
+          r.l = k.l;
           if (ens(r.L[i]) && ens(r.L[i - 1])) r.L[i] = ny;
           else r.L.push(ny);
           S.put(r);
@@ -387,16 +391,23 @@
         return 0;
       }
     };
-    document.addEventListener("ttCHklarpol", function () {
-      try {
-        pointGem(JSON.parse(localStorage.getItem("ttCHpol") || "null"));
-      } catch (e) {}
+    // tidspunktet for det sidste forsøg pr. side, så en side, der ikke svarer, først prøves igen efter en halv time
+    var SPURGT = { pol: "ttPointSpurgt", alle: "ttPointSpurgtAlle" };
+    ["pol", "cup", "alle"].forEach(function (land) {
+      document.addEventListener("ttCHklar" + land, function () {
+        try {
+          pointGem(JSON.parse(localStorage.getItem("ttCH" + land) || "null"));
+        } catch (e) {}
+      });
     });
     setInterval(function () {
       var nu = Date.now();
-      if (nu - tal("ttHeartbeat", "t") > 18e4 || nu - Math.max(tal("ttCHpol", "at"), tal("ttPointSpurgt")) < 18e5) return;
-      localStorage.setItem("ttPointSpurgt", String(nu));
-      document.dispatchEvent(new Event("ttCHhentpol"));
+      if (nu - tal("ttHeartbeat", "t") > 18e4) return;
+      Object.keys(SPURGT).forEach(function (land) {
+        if (nu - Math.max(tal("ttCH" + land, "at"), tal(SPURGT[land])) < 18e5) return;
+        localStorage.setItem(SPURGT[land], String(nu));
+        document.dispatchEvent(new Event("ttCHhent" + land));
+      });
     }, 6e4);
   }
 
@@ -470,6 +481,7 @@
     Object.keys(CHSIDE).forEach(function (land) {
       enSide("ch", land, "https://www.casinohouse.dk/betting?page=championship&championshipIds=" + CHSIDE[land] + "&periodType=0");
     });
+    enSide("ch", "alle", CHALLE);
     pointlinjer();
     Object.keys(UBSIDE).forEach(function (land) {
       enSide("ub", land, "https://www.unibet.dk" + UBROD + UBSIDE[land] + "/all/matches");
@@ -682,8 +694,9 @@
     };
   }
   if (location.hostname === "www.casinohouse.dk") {
-    Object.keys(CHSIDE).forEach(function (land) {
-      if (new URLSearchParams(location.search).get("championshipIds") !== String(CHSIDE[land])) return;
+    var chSoeg = new URLSearchParams(location.search);
+    Object.keys(CHSIDE).concat("alle").forEach(function (land) {
+      if (land === "alle" ? chSoeg.get("page") !== "sport" || chSoeg.get("sportId") !== "77" : chSoeg.get("championshipIds") !== String(CHSIDE[land])) return;
       if (Date.now() - GM_getValue("chvil_" + land, 0) < 3e4) maalStraks(typeof unsafeWindow === "undefined" ? window : unsafeWindow);
       engang("ch_" + land, "chvil_" + land, chLaes, chListe);
     });
