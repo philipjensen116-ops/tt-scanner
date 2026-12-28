@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.43.1
+// @version      9.44.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2250,7 +2250,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.43.1", // samme som @version
+      t = "9.44.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -3215,6 +3215,54 @@
     function w(e, t) {
       return Object.prototype.hasOwnProperty.call(e, t);
     }
+    // ---------- 9.44: Philips egne resultater pr. regel under den forventede ROI ----------
+    // Tallene ligger kun i browseren, aldrig i koden, som er offentlig. ttEgne: { til: "2026-12-27", r: { R1: [spil, vundet, resultat] } }
+    // er de bogfoerte kuponer til og med den dag (resultat med 1 unit pr. spil paa kampvinder). Derefter taelles 👍 med odds i ttSvar.
+    // Uden ttEgne vises intet, for saa ville tallet mangle det meste
+    function egne(type) {
+      var b = LS_get("ttEgne", null),
+        svar = LS_get("ttSvar", {}),
+        navn = gruppeNavn(gruppe(type));
+      if (!b || !b.til || !b.r) return null;
+      var u = (b.r[gruppe(type)] || [0, 0, 0]).slice();
+      Object.keys(svar).forEach(function (k) {
+        var r = svar[k];
+        // refill (r1-1) har sin egen regel
+        if (!/^\d+$/.test(k) || r.svar !== "ja" || (r.res !== 0 && r.res !== 1) || !(r.fik > 1)) return;
+        if (String(r.navn).replace(" ★", "") !== navn || svarDag(r) <= b.til) return;
+        u[0]++;
+        u[1] += r.res;
+        u[2] += r.res ? r.fik - 1 : -1;
+      });
+      return u;
+    }
+    // Kampens dato i Danmark: beskeden kan vaere sendt foer midnat om en kamp efter midnat
+    function svarDag(r) {
+      var dag = function (ms) {
+          return new Date(ms).toLocaleDateString("sv-SE", { timeZone: "Europe/Copenhagen" });
+        },
+        sendt = +new Date(r.sendt).toLocaleTimeString("en-GB", { timeZone: "Europe/Copenhagen", hour: "2-digit" }).slice(0, 2);
+      return dag(r.sendt + (sendt >= 18 && parseInt(r.kl, 10) < 8 ? 432e5 : 0));
+    }
+    function egneTekst(type) {
+      var u = egne(type);
+      if (!u) return "";
+      if (!u[0]) return "<br><b>Dine egne:</b> ingen afgjorte spil endnu";
+      var p = Math.round((100 * u[2]) / u[0]);
+      return (
+        "<br><b>Dine egne" +
+        (gruppe(type) === "OPG" ? " opgiverspil" : "") +
+        ":</b> " +
+        u[0] +
+        " spil, " +
+        u[1] +
+        " vundet, ROI <b>" +
+        (p < 0 ? "−" : "+") +
+        Math.abs(p) +
+        " %</b>" +
+        (u[0] < 100 ? " (få spil, så tallet svinger meget)" : "")
+      );
+    }
     function x(e) {
       var t,
         n = e.giver;
@@ -3263,7 +3311,7 @@
                                   : "SR32" === e.type &&
                                     (t =
                                       "<b>Situation:</b> finale/bronze mod samme modstander, som vandt 3-2 i puljen. Taberen vinder omkampen 57–58 %, når han ikke har haft længst hvile (2.446 kampe). Nulpunkt ved odds ca. 1,75. ROI: ikke målt endnu (ingen odds på Sofascore)"),
-        t ? '<br><span style="opacity:.75;font-size:11px">' + t + "</span>" : ""
+        t ? '<br><span style="opacity:.75;font-size:11px">' + t + egneTekst(e.type) + "</span>" : ""
       );
     }
     function S(e) {
