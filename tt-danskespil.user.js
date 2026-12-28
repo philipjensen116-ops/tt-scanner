@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.13.0
-// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s, Casinohouses og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
+// @version      1.14.0
+// @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s, Casinohouses og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros og TT Elites egne sider og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
 // @match        https://bet25.dk/sport/bordtennis/international/*
@@ -21,6 +21,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @connect      tt.league-pro.com
+// @connect      www.tt-series.com
 // ==/UserScript==
 // Når scanneren har et spil i Liga Pro eller TT Elite, åbnes den almindelige bordtennisside i en baggrundsfane, læses
 // og lukkes igen. Læser kun det, siden selv viser. Klikker ikke, kalder ikke Danske Spils interne adresser og spiller
@@ -43,6 +44,138 @@
     UBROD = "/betting/sports/filter/table_tennis/",
     UBLIGA = { cze: "LP", pol: "TE", cup: "TC" };
   var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE", "tt-cup": "TC" };
+
+  // ---------- TT Elites egen side ----------
+  // Oversigten viser dagens turneringer (ca. 21), og hver turnering har sine 10-15 kampe med tid og resultat. robots.txt tillader siderne
+  // (læst 28/12 2026). En spillet turnering hentes ikke igen, en i gang højst hvert 2. minut og en kommende hver halve time
+  function teSide(sti) {
+    return new Promise(function (ok, nej) {
+      GM_xmlhttpRequest({
+        method: "GET",
+        url: "https://www.tt-series.com/tournaments/" + sti,
+        anonymous: true,
+        timeout: 15e3,
+        onload: function (r) {
+          r.status && r.status !== 200 ? nej(r.status) : ok(new DOMParser().parseFromString(r.responseText, "text/html"));
+        },
+        onerror: nej,
+        ontimeout: nej,
+      });
+    });
+  }
+  // polsk tid -> sekunder
+  function teTid(d, kl) {
+    var u = Date.parse(d + "T" + kl + ":00Z"),
+      vis = function (ms) {
+        return Date.parse(new Date(ms).toLocaleString("sv-SE", { timeZone: "Europe/Warsaw" }).replace(" ", "T") + "Z");
+      },
+      g = u - (vis(u) - u);
+    return (g - (vis(g) - u)) / 1e3;
+  }
+  var teDage = {}, // dag -> { at, L: [{ id, t }] }
+    teTur = {}; // turnering -> { at, slut, K }
+  function teDag(d) {
+    if (teDage[d] && Date.now() - teDage[d].at < 12e5) return Promise.resolve(teDage[d].L);
+    return teSide("?ttes_mod_date=" + d).then(function (x) {
+      var L = [];
+      x.querySelectorAll("article").forEach(function (q) {
+        var a = q.querySelector('a[href*="ttes_tournament="]'),
+          m = /(\d{4}-\d\d-\d\d)\s*·\s*(\d\d:\d\d)/.exec(q.textContent);
+        if (a && m) L.push({ id: +/ttes_tournament=(\d+)/.exec(a.getAttribute("href"))[1], t: teTid(m[1], m[2]) });
+      });
+      teDage[d] = { at: Date.now(), L: L };
+      return L;
+    });
+  }
+  function teTurnering(q) {
+    var nu = Date.now(),
+      G = teTur[q.id];
+    if (G && (G.slut || nu - G.at < (q.t * 1e3 > nu ? 18e5 : 1e5))) return Promise.resolve(G.K);
+    return teSide("?ttes_tournament=" + q.id).then(function (x) {
+      var m = /(\d\d:\d\d)\s+(\d{4}-\d\d-\d\d)/.exec((x.querySelector("main") || x.body).textContent),
+        K = [],
+        plus = 0,
+        sidst = 0;
+      if (!m) throw new Error("ukendt side");
+      x.querySelectorAll("table tr").forEach(function (r) {
+        var c = [].map.call(r.cells, function (y) {
+            return y.textContent.trim();
+          }),
+          p = [2, 4].map(function (i) {
+            var l = r.cells[i] && r.cells[i].querySelector('a[href*="ttes_player="]');
+            return l ? +/ttes_player=(\d+)/.exec(l.getAttribute("href"))[1] : 0;
+          });
+        if (c.length !== 5 || !/^\d+$/.test(c[0]) || !/^\d\d:\d\d$/.test(c[1]) || !p[0] || !p[1]) return;
+        var t = teTid(m[2], c[1]) + plus;
+        if (sidst && t < sidst - 36e3) {
+          plus += 86400; // efter midnat
+          t += 86400;
+        }
+        sidst = t;
+        var s = /^(\d):(\d)/.exec(c[3]),
+          n = function (navn) {
+            return navn.split(",").reverse().join(" ").trim(); // "Skorski, Michal" -> "Michal Skorski"
+          };
+        // et rigtigt resultat har saetcifre. Andet end det og en tom plads er aflyst eller walkover
+        var st = s && Math.max(s[1], s[2]) === 3 && s[1] !== s[2] && /\d+:\d+,/.test(c[3]) ? 3 : /^[–-]?$/.test(c[3]) ? 1 : 4;
+        // i gang, mens saettene taelles
+        if (st === 4 && s && Math.max(s[1], s[2]) < 3) st = 2;
+        K.push({
+          nr: q.id * 100 + +c[0],
+          t: t,
+          st: st,
+          h: n(c[2]),
+          a: n(c[4]),
+          hi: p[0],
+          ai: p[1],
+          sh: st === 3 ? +s[1] : null,
+          sa: st === 3 ? +s[2] : null,
+        });
+      });
+      if (!K.length) throw new Error("ingen kampe");
+      var nuS = Date.now() / 1e3;
+      teTur[q.id] = {
+        at: Date.now(),
+        slut: K.every(function (k) {
+          return k.st > 2 || k.t < nuS - 21600;
+        }),
+        K: K,
+      };
+      return K;
+    });
+  }
+  // Alle kampe i turneringer, der begynder fra 18 timer før til 3 timer frem. Fejler en side, svares der ikke: et hul giver forkert hviletid
+  function teHent() {
+    var nu = Date.now(),
+      dage = [-864e5, 0, 108e5]
+        .map(function (d) {
+          return new Date(nu + d).toLocaleDateString("sv-SE", { timeZone: "Europe/Warsaw" });
+        })
+        .filter(function (d, i, L) {
+          return L.indexOf(d) === i;
+        });
+    return Promise.all(dage.map(teDag)).then(function (D) {
+      var T = [].concat.apply([], D).filter(function (q) {
+          return q.t * 1e3 > nu - 648e5 && q.t * 1e3 < nu + 108e5;
+        }),
+        ud = [],
+        naeste = function () {
+          var q = T.shift();
+          return q
+            ? teTurnering(q).then(function (K) {
+                ud = ud.concat(K);
+                return naeste();
+              })
+            : null;
+        };
+      if (!T.length) throw new Error("ingen turneringer");
+      return Promise.all([naeste(), naeste(), naeste(), naeste()]).then(function () {
+        return ud.filter(function (k) {
+          return k.st < 4; // 4 er aflyst
+        });
+      });
+    });
+  }
 
   // ---------- Liga Pros egen side ----------
   function lpSide(sti) {
@@ -309,6 +442,22 @@
           document.dispatchEvent(new Event("ttLPklar"));
         });
     });
+    // Svaret er ttTE: { at, kampe: [{ nr, t, st, h, a, hi, ai, sh, sa }] }. Fejler det, bliver det gamle svar staaende
+    document.addEventListener("ttTEhent", function () {
+      teHent()
+        .then(function (kampe) {
+          localStorage.setItem("ttTE", JSON.stringify({ at: Date.now(), kampe: kampe }));
+        })
+        .catch(function (e) {
+          try {
+            localStorage.setItem("ttTEfejl", new Date().toISOString() + " " + ((e && e.message) || e));
+          } catch (x) {}
+        })
+        .then(function () {
+          document.dispatchEvent(new Event("ttTEklar"));
+        });
+    });
+    document.documentElement.dataset.ttte = "1";
     document.documentElement.dataset.ttlp = "1";
     document.documentElement.dataset.ttds = "1"; // så scanneren ved, at der er nogen at spørge
     return;

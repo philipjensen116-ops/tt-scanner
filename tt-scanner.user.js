@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.42.1
+// @version      9.43.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -702,6 +702,7 @@
       return MULMODE.indexOf(v) >= 0 ? v : "fra";
     }
     function link(e) {
+      if (e.egen && e.liga) return "\nhttps://www.tt-series.com/tournaments/?ttes_tournament=" + Math.floor((e.id - TEEGNE) / 100) + "#id:" + e.id;
       if (e.egen && e.id >= TEEGNE) return "\nhttps://www.sofascore.com/table-tennis#id:" + e.id;
       if (e.egen) return "\nhttps://tt.league-pro.com/en/tournaments#id:" + e.id;
       return e.slug && e.cid ? "\nhttps://www.sofascore.com/table-tennis/match/" + e.slug + "/" + e.cid + "#id:" + e.id : "";
@@ -2241,12 +2242,15 @@
         y).filter(function (e) {
           return "E31" !== e.type;
         });
-      b = b.concat(eliteOmkamp(i, b));
+      // et spil, ligaens program modsiger, er ikke et spil. Er det allerede meldt, foelges det til resultatet
+      b = b.concat(eliteOmkamp(i, b)).filter(function (s) {
+        return teDom(s) !== 0 || sendt("ny|" + s.e.id + "|" + s.type);
+      });
       return { d: d, u: u, p: p, c: c, f: f, b: b };
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.42.1", // samme som @version
+      t = "9.43.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4259,6 +4263,7 @@
                 ac: null,
                 egen: 1,
                 kilde: x.kilde,
+                liga: x.liga,
               };
             }),
         )
@@ -4266,10 +4271,198 @@
           return x.t - y.t || x.id - y.id;
         });
     }
+    // ---------- 9.43: hele TT Elite fra ligaens egen side ----------
+    // tt-series.com har hver turnerings kampe med planlagt tid op til to dage foer og resultaterne faa minutter efter. Sofascore opretter
+    // nogle kampe foerst ved start og faar nogle resultater timer for sent. tt-danskespil.user.js henter siderne.
+    // ttTE: { at, kampe: [{ nr, t, st, h, a, hi, ai, sh, sa }] }, st som i ttLP. Tiderne ligger fast, saa listen kan bruges i nogle timer
+    var TELIGA = {}, // de kampe, der kun er hos ligaen: "<eget id>" -> { id, t, h, a, hn, an, kilde, liga }
+      TEGYLDIG = 216e5,
+      teSpurgt = 0,
+      teVenter = false;
+    function teListe() {
+      var P = LS_get("ttTE", null);
+      return P && P.kampe && Date.now() - P.at < TEGYLDIG ? P.kampe : null;
+    }
+    function teHent() {
+      var P = LS_get("ttTE", null),
+        nu = Date.now();
+      if (document.documentElement.dataset.ttte !== "1" || teVenter || nu - Math.max(teSpurgt, (P && P.at) || 0) < 11e4) return null;
+      teSpurgt = nu;
+      teVenter = true;
+      return new Promise(function (ok) {
+        document.addEventListener("ttTEklar", ok, { once: true });
+        setTimeout(ok, 45e3);
+        document.dispatchEvent(new Event("ttTEhent"));
+      }).then(function () {
+        teVenter = false;
+      });
+    }
+    function teSamme(n, x) {
+      return sammeNavn(n, x) || sammeNavn(n, x, 1);
+    }
+    function teLiga(liste) {
+      var K = teListe(),
+        nu = Date.now() / 1e3;
+      TELIGA = {};
+      if (!K) return liste;
+      var spil = {},
+        navne = {},
+        set = {},
+        nr = {},
+        antal = {};
+      liste.forEach(function (g) {
+        navne[g.h] = g.hn;
+        navne[g.a] = g.an;
+      });
+      // spillerens id hos Sofascore: foerst fra kampe, hvor begge navne og tiden passer, ellers et navn, der kun passer paa een
+      K.forEach(function (k) {
+        spil[k.hi] = k.h;
+        spil[k.ai] = k.a;
+        var fundet = {};
+        liste.forEach(function (g) {
+          if (Math.abs(g.t - k.t) > 1500) return;
+          if (teSamme(g.hn, k.h) && teSamme(g.an, k.a)) fundet[g.h + "|" + g.a] = 1;
+          if (teSamme(g.hn, k.a) && teSamme(g.an, k.h)) fundet[g.a + "|" + g.h] = 1;
+        });
+        var F = Object.keys(fundet);
+        if (F.length !== 1) return;
+        [k.hi, k.ai].forEach(function (p, i) {
+          var q = F[0].split("|")[i];
+          (set[p] = set[p] || {})[q] = (set[p][q] || 0) + 1;
+        });
+      });
+      Object.keys(spil).forEach(function (p) {
+        var S = Object.keys(set[p] || {}).sort(function (x, y) {
+          return set[p][y] - set[p][x];
+        });
+        if (!S.length) {
+          S = Object.keys(navne).filter(function (q) {
+            return sammeNavn(navne[q], spil[p]);
+          });
+          if (S.length !== 1) S = [];
+        }
+        nr[p] = S.length ? +S[0] : -p;
+        antal[nr[p]] = (antal[nr[p]] || 0) + 1;
+      });
+      // to spillere hos ligaen maa ikke blive til den samme
+      Object.keys(nr).forEach(function (p) {
+        if (antal[nr[p]] > 1) nr[p] = -p;
+      });
+      var navn = function (p) {
+          var dele = spil[p].split(" ");
+          return (nr[p] > 0 && navne[nr[p]]) || dele.slice(1).join(" ") + " " + dele[0].charAt(0) + ".";
+        },
+        S = LS_get("ttTEny", {}),
+        foer = JSON.stringify(S),
+        ret = {},
+        nye = [];
+      K.forEach(function (k) {
+        var h = nr[k.hi],
+          a = nr[k.ai],
+          x = { h: h, a: a },
+          g = liste
+            .filter(function (g) {
+              var d = Math.abs(g.t - k.t);
+              return sammePar(g, x) && (d < 1500 || (g.st === "notstarted" && k.st !== 3 && d < 2700));
+            })
+            .sort(function (p, q) {
+              return Math.abs(p.t - k.t) - Math.abs(q.t - k.t);
+            })[0];
+        if (g) {
+          // Sofascore har ikke faaet resultatet endnu
+          if (k.st === 3 && g.st !== "finished") {
+            var lige = g.h === h;
+            ret[g.id] = {
+              st: "finished",
+              hc: lige ? k.sh : k.sa,
+              ac: lige ? k.sa : k.sh,
+              w: k.sh > k.sa === lige ? 1 : 2,
+            };
+          }
+          return;
+        }
+        // uden resultat efter halvanden time: aflyst, eller ligaen er bagud
+        if (k.t > nu + 10800 || (k.st !== 3 && k.t < nu - 5400)) return;
+        // er en af spillerne optaget hos Sofascore paa det tidspunkt?
+        if (
+          liste.some(function (g) {
+            return Math.abs(g.t - k.t) < 1200 && (g.h === h || g.a === h || g.h === a || g.a === a);
+          })
+        )
+          return;
+        var id = TEEGNE + k.nr;
+        TELIGA[id] = { id: id, t: k.t, h: h, a: a, hn: navn(k.hi), an: navn(k.ai), kilde: "ligaen (tt-series.com)", liga: 1 };
+        if (S[id]) S[id] = TELIGA[id]; // kampen kan vaere flyttet
+        nye.push(
+          Object.assign({}, TELIGA[id], {
+            st: k.st === 3 ? "finished" : k.t > nu ? "notstarted" : "inprogress",
+            w: k.st === 3 ? (k.sh > k.sa ? 1 : 2) : null,
+            hc: k.st === 3 ? k.sh : null,
+            ac: k.st === 3 ? k.sa : null,
+            egen: 1,
+            alle: 1,
+          }),
+        );
+      });
+      if (JSON.stringify(S) !== foer) LS_set("ttTEny", S);
+      return liste
+        .map(function (g) {
+          return ret[g.id] ? Object.assign({}, g, ret[g.id]) : g;
+        })
+        .concat(nye)
+        .sort(function (x, y) {
+          return x.t - y.t || x.id - y.id;
+        });
+    }
+    // Opfylder spillet reglen, regnet kun paa ligaens program? 1: ja, 0: nej, null: kan ikke afgoeres
+    function teDom(s) {
+      var K = teListe();
+      if (!K || (s.type !== "EK" && s.type !== "E32")) return null;
+      var F = K.filter(function (k) {
+        return Math.abs(k.t - s.e.t) <= 1500 && ((teSamme(s.e.hn, k.h) && teSamme(s.e.an, k.a)) || (teSamme(s.e.hn, k.a) && teSamme(s.e.an, k.h)));
+      });
+      if (F.length !== 1) return null;
+      var e = F[0],
+        dagens = function (p) {
+          var sidst = e.t,
+            r = [];
+          K.filter(function (k) {
+            return k.t < e.t && (k.hi === p || k.ai === p);
+          })
+            .sort(function (x, y) {
+              return y.t - x.t;
+            })
+            .every(function (k) {
+              if (sidst - k.t >= 14400) return false;
+              r.push(k);
+              sidst = k.t;
+              return true;
+            });
+          return r;
+        },
+        os = teSamme(s.pick, e.h) && !teSamme(s.pick, e.a) ? e.hi : e.ai,
+        dem = os === e.hi ? e.ai : e.hi,
+        O = dagens(os),
+        D = dagens(dem),
+        m = O.filter(function (k) {
+          return k.hi === dem || k.ai === dem;
+        })[0];
+      if (!m || !D.length) return null;
+      // en gammel kamp uden resultat er maaske aldrig spillet: saa kendes hviletiden ikke
+      if (
+        [O[0], D[0]].some(function (k) {
+          return k.st !== 3 && k.t < Date.now() / 1e3 - 5400;
+        })
+      )
+        return null;
+      if (O[0].t - D[0].t <= ("EK" === s.type ? 600 : 0)) return 0;
+      if (m.st !== 3) return null;
+      return Math.min(m.sh, m.sa) === 2 && (m.sh > m.sa ? m.ai : m.hi) === os ? 1 : 0;
+    }
     // Er spillet meldt, huskes kampen, til Sofascore har den
     var TENY = {};
     function teHusk(s) {
-      var x = TENY[s.e.id];
+      var x = TENY[s.e.id] || TELIGA[s.e.id];
       if (!x || x === 1) return;
       var S = LS_get("ttTEny", {});
       if (S[x.id]) return;
@@ -4425,7 +4618,11 @@
     }
     // Linjen i beskeden om modstanderen
     function modstander(s) {
-      if (DSLIGA[s.type] === "TE" && s.e.egen) return "✅ Kampen er fundet hos " + s.e.kilde + ". Sofascore har den ikke endnu\n";
+      if (DSLIGA[s.type] === "TE" && document.documentElement.dataset.ttte === "1" && teDom(s) === null)
+        return "⚠️ Kunne ikke tjekkes mod TT Elites eget program\n" + afbudLinje(s.e);
+      if (DSLIGA[s.type] === "TE" && s.e.egen)
+        return "✅ Kampen er fundet hos " + s.e.kilde + (s.e.liga ? " og opfylder reglen" : "") + ". Sofascore har den ikke endnu\n";
+      if (DSLIGA[s.type] === "TE" && teDom(s) === 1) return "✅ Tjekket mod TT Elites eget program\n" + afbudLinje(s.e);
       if (DSLIGA[s.type] !== "LP") return afbudLinje(s.e);
       if (s.e.egen && !s.e.skift) return "✅ Kampen er hentet hos Liga Pro. Sofascore har den ikke endnu\n";
       if (s.e.skift) return "🔁 " + s.e.skift.til + " spiller i stedet for " + s.e.skift.fra + " · reglen holder stadig\n";
@@ -5008,7 +5205,7 @@
             .map(function (n) {
               return bogHent(BOG[n], L, igen, K);
             })
-            .concat(foerste ? lpHent(e, igen) : null)
+            .concat(foerste ? [lpHent(e, igen), teHent()] : [])
             .filter(Boolean);
         })
         .then(function () {
@@ -5203,6 +5400,8 @@
           (d.concat(b, p, c, f).forEach(function (e) {
             if (REGLER[e.type] && ("notstarted" === e.e.st || ligeStartet(e))) {
               if (alleredeMeldt(e)) return;
+              // foerste gang venter TT Elite paa ligaens program (hoejst 45 sek.)
+              if (teVenter && DSLIGA[e.type] === "TE" && teDom(e) === null && !sendt("ny|" + e.e.id + "|" + e.type)) return;
               // har spilleren meldt afbud, er en reserve sandsynlig: saa ventes der paa Liga Pros svar (hoejst 20 sek.)
               if (lpVenter && DSLIGA[e.type] === "LP" && !e.e.skift && !(lpMatch(e.e) || {}).ok && afbudLinje(e.e)) return;
               var nyt = !sendt("ny|" + e.e.id + "|" + e.type);
@@ -5254,7 +5453,7 @@
           } catch (x) {
             fejlet(x);
           }
-          var faerdig = !lpVenter && !bogVenter();
+          var faerdig = !lpVenter && !teVenter && !bogVenter();
           return opdater(iDag, faerdig).then(function () {
             if (!faerdig) return svar;
             try {
@@ -5301,7 +5500,7 @@
               .then(function (e) {
                 var raa = e.map(samleDubletter),
                   klar = function () {
-                    return [raa[0], teNye(raa[1]), raa[2], lpFaerdig(lpRet(lpNye(lpProgram(raa[3]))))].map(udenSpoegelser);
+                    return [raa[0], teNye(teLiga(raa[1])), raa[2], lpFaerdig(lpRet(lpNye(lpProgram(raa[3]))))].map(udenSpoegelser);
                   };
                 // 9.24: foerste runde sender med det samme. Hver gang et svar kommer (Liga Pro, Danske Spil, Bet25, Casinohouse), regnes
                 // der igen, og beskederne rettes. Sofascore spoerges ikke igen imens
