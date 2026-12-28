@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.41.0
+// @version      9.42.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2246,7 +2246,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.41.0", // samme som @version
+      t = "9.42.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4476,7 +4476,15 @@
     var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", LV: "LP", E32: "TE", E31: "TE", EK: "TE", EL: "TE" };
     var ALLELIGA = Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC", S5: "SE", SR32: "SE", SR3L: "SE", TCA: "TC", TCH: "TC" }, DSLIGA),
       BOG = {
-        ds: { liga: DSLIGA, gemt: "ttDS", flag: "ttds", hent: "ttDShent", klar: "ttDSklar", spurgt: 0 },
+        // Danske Spil har ogsaa TT Cup (set 28/12 2026), paa den samme side. Kandidaterne TCA og TCH maales uden
+        ds: {
+          liga: Object.assign({ R1: "TC", R2: "TC", G02: "TC", G21: "TC" }, DSLIGA),
+          gemt: "ttDS",
+          flag: "ttds",
+          hent: "ttDShent",
+          klar: "ttDSklar",
+          spurgt: 0,
+        },
       },
       MB = { cze: /LP|TC/, pol: /TE/, int: /SE/ }; // Merkur Bets har en side pr. land
     // kunLuk: Merkur tager for smaa indsatser (Philip 26/12 2026). Prisen staar ikke i beskederne, taeller ikke som bedste odds og

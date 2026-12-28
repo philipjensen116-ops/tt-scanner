@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.12.0
+// @version      1.13.0
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s, Casinohouses og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -42,7 +42,7 @@
   var UBSIDE = { cze: "czech_republic", pol: "tt_elite_series", cup: "tt_cup" },
     UBROD = "/betting/sports/filter/table_tennis/",
     UBLIGA = { cze: "LP", pol: "TE", cup: "TC" };
-  var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE" };
+  var LIGA = { "tjekkiet-liga-pro": "LP", "tt-elite-series": "TE", "tt-cup": "TC" };
 
   // ---------- Liga Pros egen side ----------
   function lpSide(sti) {
