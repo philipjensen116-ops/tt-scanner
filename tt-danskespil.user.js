@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner: Danske Spil-odds
 // @namespace    tt-scanner
-// @version      1.11.0
+// @version      1.12.0
 // @description  Læser kampvinder-odds på Danske Spils bordtennisside og Merkur Bets', Bet25s, Casinohouses og Unibets bordtennislister (uden login) og kampprogrammet på Liga Pros side og giver dem til TT-scanneren.
 // @match        https://danskespil.dk/oddset*
 // @match        https://sports2.merkurbets.dk/da/tournament-location/bordtennis/*
@@ -118,11 +118,63 @@
       };
     return side(1);
   }
-  // Kun de turneringer, der er i gang på kampens tid og har en af de to spillere
+  // Kampene i en turnering. Er de alle spillet, hentes siden ikke igen
+  var sluttet = {};
+  function lpTurnering(id) {
+    if (sluttet[id]) return Promise.resolve(sluttet[id]);
+    return lpSide("/" + id).then(function (x) {
+      var w = x["tournament-page"].pageData.widgets,
+        hvem = {},
+        ud = [];
+      w.sides.forEach(function (q) {
+        hvem[q.id] = q.player;
+      });
+      w.matches.forEach(function (m) {
+        var h = hvem[m.side_one_id],
+          a = hvem[m.side_two_id];
+        var r = m.results || {};
+        if (h && a)
+          ud.push({
+            nr: m.id,
+            sh: r.score_one,
+            sa: r.score_two,
+            t: Math.round(Date.parse(m.start_game) / 1e3),
+            st: m.status,
+            h: lpNavn(h),
+            a: lpNavn(a),
+            hi: h.id,
+            ai: a.id,
+          });
+      });
+      if (
+        ud.length &&
+        w.matches.every(function (m) {
+          return m.status === 3;
+        })
+      )
+        sluttet[id] = ud;
+      return ud;
+    });
+  }
+  // Højst seks sider ad gangen
+  function lpFlere(ids) {
+    return ids.length
+      ? Promise.all(ids.slice(0, 6).map(lpTurnering)).then(function (a) {
+          return lpFlere(ids.slice(6)).then(function (b) {
+            return a.concat(b);
+          });
+        })
+      : Promise.resolve([]);
+  }
+  // Kun de turneringer, der er i gang på kampens tid og har en af de to spillere. Med "alle" er det hele programmet fra de
+  // sidste 12 timer og den næste time, når Sofascore mangler ligaen
   function lpHent(sp) {
-    var dage = {};
+    var dage = {},
+      alle = sp.filter(function (x) {
+        return x.alle;
+      })[0];
     sp.forEach(function (x) {
-      dage[dag(x.t * 1e3)] = dage[dag((x.t - 21600) * 1e3)] = 1;
+      dage[dag(x.t * 1e3)] = dage[dag((x.t - (x.alle ? 43200 : 21600)) * 1e3)] = 1;
     });
     return Object.keys(dage)
       .reduce(function (foer, d) {
@@ -135,6 +187,7 @@
       .then(function (L) {
         var ids = {};
         L.forEach(function (t) {
+          if (alle && t.t < alle.t + 3600 && t.t > alle.t - 43200) ids[t.id] = 1;
           sp.forEach(function (x) {
             if (t.t > x.t + 1200 || t.t < x.t - 25200) return;
             var med = x.n.some(function (n) {
@@ -146,40 +199,10 @@
             if (med) ids[t.id] = 1;
           });
         });
-        return Promise.all(
-          Object.keys(ids)
-            .slice(0, 14)
-            .map(function (id) {
-              return lpSide("/" + id);
-            }),
-        );
+        return lpFlere(Object.keys(ids).slice(alle ? -24 : 0, alle ? undefined : 14));
       })
       .then(function (S) {
-        var ud = [];
-        S.forEach(function (x) {
-          var w = x["tournament-page"].pageData.widgets,
-            hvem = {};
-          w.sides.forEach(function (q) {
-            hvem[q.id] = q.player;
-          });
-          w.matches.forEach(function (m) {
-            var h = hvem[m.side_one_id],
-              a = hvem[m.side_two_id];
-            var r = m.results || {};
-            if (h && a)
-              ud.push({
-                sh: r.score_one,
-                sa: r.score_two,
-                t: Math.round(Date.parse(m.start_game) / 1e3),
-                st: m.status,
-                h: lpNavn(h),
-                a: lpNavn(a),
-                hi: h.id,
-                ai: a.id,
-              });
-          });
-        });
-        return ud;
+        return [].concat.apply([], S);
       });
   }
 
@@ -260,7 +283,7 @@
     document.documentElement.dataset.ttch = "1";
     document.documentElement.dataset.ttbe = "1";
     document.documentElement.dataset.ttmb = "1";
-    // Scanneren skriver kampene i ttLPsp: [{ t, n: [navne] }]. Svaret er ttLP: { at, kampe: [{ t, st, h, a, hi, ai }] }
+    // Scanneren skriver kampene i ttLPsp: [{ t, n: [navne], alle }]. Svaret er ttLP: { at, alle, kampe: [{ nr, t, st, h, a, hi, ai, sh, sa }] }
     document.addEventListener("ttLPhent", function () {
       var sp = [];
       try {
@@ -268,7 +291,18 @@
       } catch (e) {}
       lpHent(sp)
         .then(function (kampe) {
-          localStorage.setItem("ttLP", JSON.stringify({ at: Date.now(), kampe: kampe }));
+          localStorage.setItem(
+            "ttLP",
+            JSON.stringify({
+              at: Date.now(),
+              alle: sp.some(function (x) {
+                return x.alle;
+              })
+                ? 1
+                : 0,
+              kampe: kampe,
+            }),
+          );
         })
         .catch(function () {})
         .then(function () {
