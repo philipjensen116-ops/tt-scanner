@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.46.0
+// @version      9.47.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2279,7 +2279,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.46.0", // samme som @version
+      t = "9.47.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4801,15 +4801,25 @@
       });
     }
     // ---------- 9.46: over paa samlede point (Philip 29/12 2026) ----------
-    // Mindst 16 af parrets sidste 20 indbyrdes kampe gik over 75,5 point: over i den naeste, 1 unit. Kun ved linjen 75,5 eller lavere og
-    // odds 1,83 eller hoejere. Det staar i hver besked, for vi kender kun Casinohouses linje, og de har ikke Liga Pro.
+    // Mindst 16 af parrets sidste 20 indbyrdes kampe gik over 75,5 point: over i den naeste. Kun ved linjen 75,5 eller lavere og
+    // oddsene i OVERTRIN. Det staar i hver besked, for vi kender kun Casinohouses linje, og de har ikke Liga Pro.
     // Reglen er kun maalt paa, hvor tit den rammer, ikke paa rigtige linjer.
     // IndexedDB "tt_over":
     // par:  { n: Sofascores customId (den samme i alle parrets kampe), at: hentet, ant: antal kampe med point, P: de sidste 20 [start, point] }
     // spil: { n: kamp-id, k: liga, t, hn, an, par, u: antal over af 20, at: sendt, L: [[sekunder, linje, over, under]] fra Casinohouse, point }
     // Historikken hentes hos Sofascore, et par ad gangen og hoejst et hvert 80. sekund, og passes derefter med dagens resultater
-    var OVER = { linje: 75.5, odds: 1.83, mindst: 16, af: 20, foer: 2700, frem: 10800, hvert: 8e4, gammel: 12096e5 },
+    var OVER = { linje: 75.5, mindst: 16, af: 20, foer: 2700, frem: 10800, hvert: 8e4, gammel: 12096e5 },
       OVERLIGA = ["TC", "TE", "SE", "LP"],
+      // [mindste odds, units], laveste trin foerst. Philip 29/12 2026 vil have units som i de andre regler: TT Elite som R1, TT Cup som Liga Pro Ⓑ
+      OVERTRIN = {
+        TE: [
+          [1.83, 3],
+          [2, 4],
+        ],
+        TC: [[1.83, 2]],
+        SE: [[1.83, 1]],
+        LP: [[1.83, 1]],
+      },
       OVERPAA = "👉 SPIL PÅ: OVER ",
       overDB = null,
       overFejl = "",
@@ -4941,10 +4951,13 @@
       });
       return bedst;
     }
-    function overOk(l) {
-      return l[1] <= OVER.linje && l[2] >= OVER.odds;
+    // Units ved den linje, vi kender. 0: under minimum
+    function overUnits(l, k) {
+      return l[1] <= OVER.linje ? unitsVed(l[2], OVERTRIN[OVERLIGA[k]]) : 0;
     }
-    function overTekst(e, u, l) {
+    function overTekst(e, u, l, k) {
+      var trin = OVERTRIN[OVERLIGA[k]],
+        enheder = l ? overUnits(l, k) : 0;
       return (
         "\n" +
         OVERPAA +
@@ -4954,10 +4967,16 @@
         " – " +
         e.an +
         "\nMinimum: odds " +
-        OVER.odds +
+        trin[0][0].toFixed(2) +
         " ved linjen " +
         OVER.linje +
-        " eller lavere (1u)\nHøjere linje eller lavere odds: spil ikke\n📊 " +
+        " eller lavere\nUnits: " +
+        trin
+          .map(function (y) {
+            return y[1] + "u fra " + y[0].toFixed(2);
+          })
+          .join(", ") +
+        "\nHøjere linje eller lavere odds: spil ikke\n📊 " +
         u +
         " af deres sidste " +
         OVER.af +
@@ -4965,8 +4984,8 @@
         OVER.linje +
         "\n" +
         (l
-          ? overOk(l)
-            ? "Casinohouse: " + l[2].toFixed(2) + " ved linjen " + l[1] + " (kl. " + R(l[0]) + ") ✅\n"
+          ? enheder
+            ? "Casinohouse: " + l[2].toFixed(2) + " ved linjen " + l[1] + " (" + enheder + "u, kl. " + R(l[0]) + ") ✅\n"
             : "❌ Casinohouse har " + l[2].toFixed(2) + " ved linjen " + l[1] + " (kl. " + R(l[0]) + "). Under minimum\n"
           : "Ingen linje set hos Casinohouse endnu\n") +
         afbudLinje(e).trim() +
@@ -4979,7 +4998,8 @@
         hoved = /^🏓 (.+?) · kl\. (\S+)/.exec(txt),
         linje = /OVER (\d+(?:\.\d+)?) point/.exec(txt),
         ch = /\nCasinohouse: (\d+\.\d+)/.exec(txt),
-        min = /\nMinimum: odds (\d+\.\d+)/.exec(txt);
+        min = /\nMinimum: odds (\d+\.\d+)/.exec(txt),
+        trin = /\nUnits: (.+)/.exec(txt); // mangler i 9.46.0: 1 unit
       if (!id || !hoved || !linje || !min) return null;
       return {
         k: id[1] + "o",
@@ -4994,7 +5014,11 @@
         fra: +min[1],
         harHcp: false,
         harPlus: false,
-        trin: [[+min[1], 1]],
+        trin: trin
+          ? trin[1].split(", ").map(function (x) {
+              return [+x.split(" fra ")[1], parseInt(x, 10)];
+            })
+          : [[+min[1], 1]],
       };
     }
     // ✅/❌ og de samlede point, naar kampen er slut. Har Philip skrevet sin linje, er det den, der gaelder i svaret
@@ -5046,7 +5070,7 @@
           if (u < OVER.mindst) return;
           var linje = overLinje(e, k),
             navn = LIGANAVN[k] + " Over";
-          overNu.push({ e: e, u: u, l: linje, navn: navn });
+          overNu.push({ e: e, u: u, l: linje, navn: navn, k: k });
           if (x && linje) {
             var sidste = x.L[x.L.length - 1];
             if (!sidste || (linje[0] > sidste[0] && linje.slice(1).join() !== sidste.slice(1).join())) {
@@ -5069,7 +5093,7 @@
           };
           overGem("spil", x);
           // uden lyd, naar den linje, vi kender, er under minimum. Saadan er det ogsaa for de andre regler
-          j("ov|" + e.id, "🏓 " + navn + " · kl. " + R(e.t), overTekst(e, u, linje), !!linje && !overOk(linje));
+          j("ov|" + e.id, "🏓 " + navn + " · kl. " + R(e.t), overTekst(e, u, linje, k), !!linje && !overUnits(linje, k));
         });
       });
       // de foerste kampe foerst, dog ikke dem, der starter, foer svaret kan naa frem
@@ -5084,11 +5108,11 @@
     }
     function overPanel() {
       return (
-        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Over på samlede point – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Mindst ' +
+        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Over på samlede point – kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Mindst ' +
         OVER.mindst +
         " af parrets sidste " +
         OVER.af +
-        " kampe gik over 75,5. Kun ved linjen 75,5 eller lavere og odds 1,83 eller højere. Næste kamp gik også over: TT Elite 71 %, TT Cup 62 %, Liga Pro 60 %, Setka 58 % (nulpunkt 54,6 %). ROI er ikke målt endnu, for vi kender ikke de gamle linjer</div>" +
+        " kampe gik over 75,5. Kun ved linjen 75,5 eller lavere. TT Elite: 3U ≥1,83 / 4U ≥2,00 · TT Cup: 2U ≥1,83 · Setka og Liga Pro: 1U ≥1,83. Næste kamp gik også over: TT Elite 71 %, TT Cup 62 %, Liga Pro 60 %, Setka 58 % (nulpunkt 54,6 % ved 1,83). ROI er ikke målt endnu, for vi kender ikke de gamle linjer</div>" +
         (overNu
           .slice()
           .sort(function (x, y) {
@@ -5109,7 +5133,13 @@
               " af " +
               OVER.af +
               ")" +
-              (x.l ? " | Casinohouse: linje " + x.l[1] + " til " + x.l[2].toFixed(2) + (overOk(x.l) ? "" : " – under minimum") : "") +
+              (x.l
+                ? " | Casinohouse: linje " +
+                  x.l[1] +
+                  " til " +
+                  x.l[2].toFixed(2) +
+                  (overUnits(x.l, x.k) ? " (" + overUnits(x.l, x.k) + "u)" : " – under minimum")
+                : "") +
               "</div>"
             );
           })
