@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.45.0
+// @version      9.46.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -2279,7 +2279,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.45.0", // samme som @version
+      t = "9.46.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -2512,6 +2512,7 @@
         );
       }
       aabnResultater();
+      aabnOver();
       var takt = function (mindst) {
         return function () {
           if (Date.now() - sidstTik > mindst) V();
@@ -2577,6 +2578,7 @@
       return txt.search(/\n(?:👉 SPIL PÅ: |[^\n]+ – [^\n]+\n)/);
     }
     function laesBesked(txt) {
+      if (txt.indexOf(OVERPAA) > 0) return laesOver(txt);
       var id = /#id:(\d+)/.exec(txt),
         hoved = /^🏓 (.+?) · (?:kl\. (\S+)|(\d-\d) i sæt)/.exec(txt),
         spil = laesSpil(txt),
@@ -2635,6 +2637,9 @@
     // Spillerens navn kan kopieres med et tryk. Oddslinjerne har ingen links (Philip 25/12 2026).
     // Telegram taeller offset og length i UTF-16, ligesom JavaScript.
     function entiteter(txt) {
+      var o = txt.indexOf(OVERPAA);
+      if (/^🏓/.test(txt) && o > 0)
+        return JSON.stringify([{ type: "bold", offset: o + 3, length: /^[^\n✅❌]*/.exec(txt.slice(o + 3))[0].trim().length }]);
       var p = /^🏓/.test(txt) && laesSpil(txt);
       if (!p) return "[]";
       var n = soegenavn(p.pick).length,
@@ -2651,7 +2656,7 @@
       if (!r.svar)
         return [
           [kn("👍 Taget", "ja"), kn("👎 Ikke taget", "nej")],
-          [kn("🔄 Søg odds igen", "igen"), { text: "Betoro ↗", url: BETORO }],
+          m.over ? [{ text: "Betoro ↗", url: BETORO }] : [kn("🔄 Søg odds igen", "igen"), { text: "Betoro ↗", url: BETORO }],
         ];
       if (r.svar === "nej")
         return r.grund
@@ -2724,6 +2729,11 @@
         if (Date.now() - S[mid].at > 1296e5) return beskedGlem(mid); // aldrig afgjort paa Sofascore
         var m = laesBesked(S[mid].t),
           e = m && kamp[parseInt(m.k, 10)];
+        if (m && m.over) {
+          var slutOver = overSlut(m, e, S[mid].t);
+          if (slutOver) klar.push({ mid: mid, m: m, txt: slutOver.txt, felter: slutOver.felter });
+          return;
+        }
         if (!e || !B(e) || null == e.hc || null == e.ac || (m.pick !== e.hn && m.pick !== e.an)) return;
         var hjemme = m.pick === e.hn,
           vandt = (1 === e.w) === hjemme,
@@ -2886,7 +2896,9 @@
           svar =
             m.harHcp && r.hcp === 1
               ? "Svar på beskeden med dine odds, først vinder, så −1,5. Fx: 1.72 2.30"
-              : "Svar på beskeden med dine odds, fx 1.72";
+              : m.over
+                ? "Svar på beskeden med linje og odds, fx 75.5 1.83"
+                : "Svar på beskeden med dine odds, fx 1.72";
         if (d === "p-1") svar = "Svar gerne på beskeden med bet365s pris, fx: b 2.03";
         if (d === "g-o" && !r.fik) svar = "Svar gerne på beskeden med de odds, du kunne få";
         visAlle(q.message, m, r);
@@ -2915,6 +2927,21 @@
             return x > 1 && x < 100;
           });
       if (!m || !tal.length) return Promise.resolve();
+      if (m.over) {
+        // "75.5 1.83": linjen er det store tal
+        var linje = tal.filter(function (x) {
+            return x > 30;
+          })[0],
+          pris = tal.filter(function (x) {
+            return x < 20;
+          })[0],
+          o = { at: Date.now() };
+        if (linje) o.linje = linje;
+        if (pris) o.fik = pris;
+        if ((LS_get("ttSvar", {})[m.k] || {}).svar !== "nej") o.svar = "ja";
+        beskedHusk(msg.reply_to_message.text, msg.reply_to_message.message_id);
+        return visAlle(msg.reply_to_message, m, svarOpdater(m, o));
+      }
       // "b 2.03" er bet365s pris ved den ekstra unit
       if (/^\s*b/i.test(msg.text)) return visAlle(msg.reply_to_message, m, svarOpdater(m, { b3: tal[0], plus: 1 }));
       var foer = LS_get("ttSvar", {})[m.k] || {},
@@ -4773,6 +4800,322 @@
         }
       });
     }
+    // ---------- 9.46: over paa samlede point (Philip 29/12 2026) ----------
+    // Mindst 16 af parrets sidste 20 indbyrdes kampe gik over 75,5 point: over i den naeste, 1 unit. Kun ved linjen 75,5 eller lavere og
+    // odds 1,83 eller hoejere. Det staar i hver besked, for vi kender kun Casinohouses linje, og de har ikke Liga Pro.
+    // Reglen er kun maalt paa, hvor tit den rammer, ikke paa rigtige linjer.
+    // IndexedDB "tt_over":
+    // par:  { n: Sofascores customId (den samme i alle parrets kampe), at: hentet, ant: antal kampe med point, P: de sidste 20 [start, point] }
+    // spil: { n: kamp-id, k: liga, t, hn, an, par, u: antal over af 20, at: sendt, L: [[sekunder, linje, over, under]] fra Casinohouse, point }
+    // Historikken hentes hos Sofascore, et par ad gangen og hoejst et hvert 80. sekund, og passes derefter med dagens resultater
+    var OVER = { linje: 75.5, odds: 1.83, mindst: 16, af: 20, foer: 2700, frem: 10800, hvert: 8e4, gammel: 12096e5 },
+      OVERLIGA = ["TC", "TE", "SE", "LP"],
+      OVERPAA = "👉 SPIL PÅ: OVER ",
+      overDB = null,
+      overFejl = "",
+      overPar = {},
+      overSpil = {},
+      overHentet = 0,
+      overStop = 0,
+      overNu = [];
+    function aabnOver() {
+      if (typeof indexedDB === "undefined") return void (overFejl = "browseren har ingen database");
+      var db;
+      new Promise(function (ok, fejl) {
+        var q = indexedDB.open("tt_over", 1);
+        q.onupgradeneeded = function () {
+          q.result.createObjectStore("par", { keyPath: "n" });
+          q.result.createObjectStore("spil", { keyPath: "n" }).createIndex("t", "t");
+        };
+        q.onsuccess = function () {
+          ok(q.result);
+        };
+        q.onerror = function () {
+          fejl(q.error);
+        };
+      })
+        .then(function (d) {
+          db = d;
+          var x = db.transaction(["par", "spil"]);
+          return Promise.all([
+            idb(x.objectStore("par").getAll()),
+            idb(
+              x
+                .objectStore("spil")
+                .index("t")
+                .getAll(IDBKeyRange.lowerBound(Date.now() / 1e3 - 3456e2)),
+            ),
+          ]);
+        })
+        .then(function (r) {
+          r[0].forEach(function (x) {
+            overPar[x.n] = x;
+          });
+          r[1].forEach(function (x) {
+            overSpil[x.n] = x;
+          });
+          overDB = db;
+        })
+        .catch(function (e) {
+          overFejl = String(e);
+        });
+    }
+    function overGem(lager, x) {
+      try {
+        overDB.transaction(lager, "readwrite").objectStore(lager).put(x);
+      } catch (e) {
+        overFejl = String(e);
+      }
+    }
+    // Samlede point i en kamp, der er spillet helt faerdig. Ellers null
+    function overPoint(saet, hc, ac) {
+      if (Math.max(hc, ac) < 3 || !saet || saet.length !== hc + ac) return null;
+      return saet.reduce(function (n, x) {
+        return n + x[0] + x[1];
+      }, 0);
+    }
+    function overTilfoej(p, t, point) {
+      if (
+        p.P.some(function (x) {
+          return Math.abs(x[0] - t) < 900;
+        }) ||
+        (p.P.length >= OVER.af && t < p.P[0][0])
+      )
+        return false;
+      p.P.push([t, point]);
+      p.P.sort(function (x, y) {
+        return x[0] - y[0];
+      });
+      p.P = p.P.slice(-OVER.af);
+      p.ant++;
+      return true;
+    }
+    function overAntal(p) {
+      return p.P.filter(function (x) {
+        return x[1] > OVER.linje;
+      }).length;
+    }
+    function overHent(e) {
+      overHentet = Date.now();
+      return L("/api/v1/event/" + e.cid + "/h2h/events")
+        .then(function (r) {
+          if (!r || !r.events) return void (overPar[e.cid] = { n: e.cid, at: Date.now(), ant: 0, P: [] }); // findes ikke: spoerg ikke igen i denne fane
+          var p = { n: e.cid, at: Date.now(), ant: 0, P: [] },
+            A = [];
+          r.events.forEach(function (x) {
+            var point =
+              x.status && x.status.type === "finished" && x.startTimestamp < e.t
+                ? overPoint(P(x), (x.homeScore || {}).current || 0, (x.awayScore || {}).current || 0)
+                : null;
+            if (point != null) A.push([x.startTimestamp, point]);
+          });
+          A.sort(function (x, y) {
+            return x[0] - y[0];
+          }).forEach(function (x) {
+            overTilfoej(p, x[0], x[1]);
+          });
+          overPar[p.n] = p;
+          overGem("par", p);
+        })
+        .catch(function (x) {
+          // afvist: stop i en time, saa de almindelige spil ikke mister Sofascore
+          if (String(x).indexOf("403") >= 0) overStop = Date.now() + 36e5;
+          overFejl = String(x);
+        });
+    }
+    // Casinohouses linje paa kampen: [sekunder, linje, over, under]. Siden laeses hver halve time af tt-danskespil.user.js
+    function overLinje(e, k) {
+      var bedst = null;
+      ["pol", "cup", "alle"].forEach(function (land) {
+        var D = LS_get("ttCH" + land, null);
+        if (!D || !D.kampe || Date.now() - D.at > 27e5) return;
+        var fund = D.kampe.filter(function (x) {
+          return (
+            x.p &&
+            x.l === OVERLIGA[k] &&
+            Math.abs(x.t - e.t) <= 1200 &&
+            ((sammeNavn(e.hn, x.h) && sammeNavn(e.an, x.a)) || (sammeNavn(e.hn, x.a) && sammeNavn(e.an, x.h)))
+          );
+        });
+        if (fund.length === 1 && (!bedst || D.at / 1e3 > bedst[0])) bedst = [Math.round(D.at / 1e3)].concat(fund[0].p);
+      });
+      return bedst;
+    }
+    function overOk(l) {
+      return l[1] <= OVER.linje && l[2] >= OVER.odds;
+    }
+    function overTekst(e, u, l) {
+      return (
+        "\n" +
+        OVERPAA +
+        OVER.linje +
+        " point\nKamp: " +
+        e.hn +
+        " – " +
+        e.an +
+        "\nMinimum: odds " +
+        OVER.odds +
+        " ved linjen " +
+        OVER.linje +
+        " eller lavere (1u)\nHøjere linje eller lavere odds: spil ikke\n📊 " +
+        u +
+        " af deres sidste " +
+        OVER.af +
+        " kampe gik over " +
+        OVER.linje +
+        "\n" +
+        (l
+          ? overOk(l)
+            ? "Casinohouse: " + l[2].toFixed(2) + " ved linjen " + l[1] + " (kl. " + R(l[0]) + ") ✅\n"
+            : "❌ Casinohouse har " + l[2].toFixed(2) + " ved linjen " + l[1] + " (kl. " + R(l[0]) + "). Under minimum\n"
+          : "Ingen linje set hos Casinohouse endnu\n") +
+        afbudLinje(e).trim() +
+        link(e)
+      ).replace(/\n\n+(?!👉)/g, "\n");
+    }
+    // Noeglen er kamp-id + "o", saa svaret ikke blandes med et spil paa vinderen af samme kamp
+    function laesOver(txt) {
+      var id = /#id:(\d+)/.exec(txt),
+        hoved = /^🏓 (.+?) · kl\. (\S+)/.exec(txt),
+        linje = /OVER (\d+(?:\.\d+)?) point/.exec(txt),
+        ch = /\nCasinohouse: (\d+\.\d+)/.exec(txt),
+        min = /\nMinimum: odds (\d+\.\d+)/.exec(txt);
+      if (!id || !hoved || !linje || !min) return null;
+      return {
+        k: id[1] + "o",
+        navn: hoved[1],
+        kl: hoved[2],
+        pick: "Over " + linje[1],
+        over: +linje[1],
+        ds: null,
+        mb: null,
+        be: null,
+        ch: ch ? +ch[1] : null,
+        fra: +min[1],
+        harHcp: false,
+        harPlus: false,
+        trin: [[+min[1], 1]],
+      };
+    }
+    // ✅/❌ og de samlede point, naar kampen er slut. Har Philip skrevet sin linje, er det den, der gaelder i svaret
+    function overSlut(m, e, txt) {
+      if (!e || !B(e) || e.hc == null || e.ac == null) return null;
+      var point = overPoint(e.s, e.hc, e.ac),
+        hel = Math.max(e.hc, e.ac) >= 3;
+      if (hel && point == null) return null; // pointene er ikke kommet endnu
+      var linje = (LS_get("ttSvar", {})[m.k] || {}).linje || m.over;
+      return {
+        txt: txt
+          .replace(/(👉 SPIL PÅ: OVER [^\n]*)/, "$1" + (hel ? (point > m.over ? " ✅" : " ❌") : ""))
+          .replace(/\n(https:\S+#id:)/, "\n🏁 Slut: " + e.hc + "-" + e.ac + (hel ? ", " + point + " point" : ", ikke spillet færdig") + "\n$1"),
+        felter: { res: hel ? (point > linje ? 1 : 0) : null, point: point, slut: e.hc + "-" + e.ac },
+      };
+    }
+    function overRunde(ligaer) {
+      if (!overDB) return;
+      var nu = Date.now(),
+        mangler = [];
+      overNu = [];
+      ligaer.forEach(function (l, k) {
+        l.forEach(function (e) {
+          var p = e.cid && !e.skift ? overPar[e.cid] : null,
+            x = overSpil[e.id],
+            om = e.t - nu / 1e3;
+          if (B(e)) {
+            var point = overPoint(e.s, e.hc || 0, e.ac || 0);
+            if (point == null) return;
+            if (p && overTilfoej(p, e.t, point)) overGem("par", p);
+            if (x && x.point == null && x.par === e.cid) {
+              x.point = point;
+              overGem("spil", x);
+            }
+            return;
+          }
+          if (e.st !== "notstarted" || om <= 0) return;
+          if (x && (e.skift || x.par !== e.cid))
+            return void j(
+              "ovnej|" + e.id,
+              "🏓 " + x.navn + " · kl. " + R(e.t),
+              "\n❌ Spil ikke over i " + x.hn + " – " + x.an + "\nEn af spillerne er skiftet ud, og så passer reglen ikke længere.",
+            );
+          if (e.skift || !e.cid) return;
+          if (om > OVER.frem) return;
+          if (!p || nu - p.at > OVER.gammel) mangler.push(e);
+          if (!p || p.P.length < OVER.af) return;
+          var u = overAntal(p);
+          if (u < OVER.mindst) return;
+          var linje = overLinje(e, k),
+            navn = LIGANAVN[k] + " Over";
+          overNu.push({ e: e, u: u, l: linje, navn: navn });
+          if (x && linje) {
+            var sidste = x.L[x.L.length - 1];
+            if (!sidste || (linje[0] > sidste[0] && linje.slice(1).join() !== sidste.slice(1).join())) {
+              x.L.push(linje);
+              overGem("spil", x);
+            }
+          }
+          if (x || om > OVER.foer || sendt("ov|" + e.id)) return;
+          x = overSpil[e.id] = {
+            n: e.id,
+            k: OVERLIGA[k],
+            navn: navn,
+            t: e.t,
+            hn: e.hn,
+            an: e.an,
+            par: e.cid,
+            u: u,
+            at: nu,
+            L: linje ? [linje] : [],
+          };
+          overGem("spil", x);
+          // uden lyd, naar den linje, vi kender, er under minimum. Saadan er det ogsaa for de andre regler
+          j("ov|" + e.id, "🏓 " + navn + " · kl. " + R(e.t), overTekst(e, u, linje), !!linje && !overOk(linje));
+        });
+      });
+      // de foerste kampe foerst, dog ikke dem, der starter, foer svaret kan naa frem
+      mangler = mangler
+        .filter(function (e) {
+          return e.t - nu / 1e3 > 180;
+        })
+        .sort(function (x, y) {
+          return x.t - y.t;
+        });
+      if (mangler.length && nu - overHentet >= OVER.hvert && nu > overStop) overHent(mangler[0]);
+    }
+    function overPanel() {
+      return (
+        '<div style="margin:10px 0 2px;font-weight:600;color:#93c5fd">Over på samlede point – 1 unit, kun før kamp</div><div style="opacity:.7;font-size:11px;margin-bottom:4px">Mindst ' +
+        OVER.mindst +
+        " af parrets sidste " +
+        OVER.af +
+        " kampe gik over 75,5. Kun ved linjen 75,5 eller lavere og odds 1,83 eller højere. Næste kamp gik også over: TT Elite 71 %, TT Cup 62 %, Liga Pro 60 %, Setka 58 % (nulpunkt 54,6 %). ROI er ikke målt endnu, for vi kender ikke de gamle linjer</div>" +
+        (overNu
+          .slice()
+          .sort(function (x, y) {
+            return x.e.t - y.e.t;
+          })
+          .map(function (x) {
+            return (
+              '<div style="padding:6px 0;border-top:1px solid #374151"><b>' +
+              R(x.e.t) +
+              "</b> " +
+              E(x.e.hn) +
+              " – " +
+              E(x.e.an) +
+              '<br><span style="color:#34d399">' +
+              x.navn +
+              ": SPIL OVER 75,5</span> (" +
+              x.u +
+              " af " +
+              OVER.af +
+              ")" +
+              (x.l ? " | Casinohouse: linje " + x.l[1] + " til " + x.l[2].toFixed(2) + (overOk(x.l) ? "" : " – under minimum") : "") +
+              "</div>"
+            );
+          })
+          .join("") || '<div style="opacity:.75">Ingen de næste 3 timer.</div>')
+      );
+    }
     // ---------- 9.14: odds hos Danske Spil (Liga Pro og TT Elite) ----------
     // ttDS: { at, kampe: [{ l: "LP"/"TE", h, a, o: [odds1, odds2], t }] }, skrevet af tt-danskespil.user.js
     var DSLIGA = { LS: "LP", LR1: "LP", LS5: "LP", LR30: "LP", LH: "LP", LV: "LP", E32: "TE", E31: "TE", EK: "TE", EL: "TE" };
@@ -5496,7 +5839,7 @@
             }),
             (e +=
               '<div style="margin-top:10px;opacity:.6;font-size:11px">R1: 4 units moneyline fra 1,50 mod modstandere, der taber oftere end ventet i R1, ellers 3 units fra 1,60 og 4 units fra 2,00, + 1 unit −1,5 sæt. R2 (fra 2,00): 2 units + 1 unit −1,5 sæt. Opgivere: 1 unit, 2 units fra 1,80. Liga Pro Ⓑ: 2 + 1, Ⓒ: 1 + 1, 2 + 1 fra 2,00. TT Elite E32: 1 unit (1,80–1,99) / 2 units (≥2,00). TT Elite ②: 1 unit (1,85–2,04) / 2 units (≥2,05). Øvrige: 1 unit. Opdaterer selv hvert minut (ingen F5), sender beskeder til Telegram (eller ntfy via relae-fanen) og giver besked ved nye spil før kamp + refill live i R1 ved 1-1 (≥1,80) og 2-2 (≥1,85), 1 unit og højst ét pr. kamp. ★ = modstanderen er opgiver. TT Elite, opgivere, Setka og Liga Pro: kun spil før kamp. Grænser bygger på 3 års data (dec. 2023 – dec. 2026). Hold fanen åben. Beskeder om mulige spil er slået fra (knappen øverst slår dem til). Spil, du ikke har svaret 👍 til, meldes igen 2 min. før start. Hver nat efter kl. 3 kontrolleres gårsdagens beskeder og Sofascores data. ⏸ = reglen er sat på pause, fordi vinderprocenten er sprunget.</div>'),
-            (document.getElementById("tt9-body").innerHTML = e));
+            (document.getElementById("tt9-body").innerHTML = e + overPanel()));
           var iDag = { pause: {} };
           (d.concat(b, p, c, f).forEach(function (e) {
             if (REGLER[e.type] && ("notstarted" === e.e.st || ligeStartet(e))) {
@@ -5566,6 +5909,11 @@
               gemKampe(LIG);
             } catch (x) {
               fejlet(x);
+            }
+            try {
+              overRunde(LIG);
+            } catch (x) {
+              overFejl = String(x);
             }
             return sendMulige(LIG).then(function () {
               kontrol();
