@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.44.0
+// @version      9.45.0
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -990,7 +990,7 @@
         skjulte = {};
       lig.forEach(function (ev, k) {
         if (k === 3) ev = lpSammeId(ev);
-        if (k === 1) ev = lpSammeId(ev, LS_get("ttTEny", {}));
+        if (k === 1) ev = lpSammeId(teRet(ev), LS_get("ttTEny", {}));
         ev.forEach(function (e) {
           kendt[e.id] = e;
         });
@@ -1185,8 +1185,12 @@
             x = Object.assign(x || {}, kampPost(e, k), { w: e.w, hc: e.hc, ac: e.ac, s: e.s, at: nu });
           } else {
             if (x.w === e.w && x.hc === e.hc && x.ac === e.ac && x.h === e.h) return;
-            if (x.nat || nu - x.at > LAAST) return; // laast: natkontrollen melder forskellen
+            if (!e.ret && (x.nat || nu - x.at > LAAST)) return; // laast: natkontrollen melder forskellen
             x.foer = x.foer || [x.w, x.hc, x.ac, nu];
+            if (e.ret && x.w !== e.w)
+              Object.keys(spilIdx).forEach(function (m) {
+                if (spilIdx[m].id === e.id) delete spilIdx[m].res; // afgoeres igen efter ligaens resultat
+              });
             Object.assign(x, kampPost(e, k), { w: e.w, hc: e.hc, ac: e.ac, s: e.s });
           }
           kampIdx[n] = x;
@@ -1521,6 +1525,22 @@
       return R(x.t) + " " + x.hn + " – " + x.an + (x.at ? " " + x.hc + "-" + x.ac : "");
     }
     // Sammenligner egen liste for et doegn med det, Sofascore viser nu. udfyld: gem ogsaa de kampe, der ikke blev set live
+    // 9.45: en kamp fra ligaens egen side har eget nummer, og det kan spillerne ogsaa have. Sofascores udgave findes paa navnene.
+    // Svaret er { g, hc, ac } med resultatet set fra vores hjemmespiller
+    function ejTvilling(x, L) {
+      var navn = function (p, q) {
+        return sammeNavn(p, q) || sammeNavn(q, p);
+      };
+      return L.map(function (g) {
+        var lige = (g.h === x.h && g.a === x.a) || (navn(g.hn, x.hn) && navn(g.an, x.an)),
+          omv = (g.h === x.a && g.a === x.h) || (navn(g.hn, x.an) && navn(g.an, x.hn));
+        return Math.abs(g.t - x.t) < 1500 && (lige || omv) ? { g: g, hc: lige ? g.hc : g.ac, ac: lige ? g.ac : g.hc } : null;
+      })
+        .filter(Boolean)
+        .sort(function (p, q) {
+          return Math.abs(p.g.t - x.t) - Math.abs(q.g.t - x.t);
+        })[0];
+    }
     function sammenlign(lister, dag, udfyld) {
       var fra = midnat(dag) / 1e3,
         til = midnat(dato(midnat(dag) + 1296e5)) / 1e3,
@@ -1546,6 +1566,7 @@
             par = {},
             raa = tilKampe(L, UID[k]),
             hent = samleDubletter(raa);
+          if (k === 1) hent = teRet(hent);
           if (k === 3) hent = lpRet(lpSammeId(hent));
           L.forEach(function (e) {
             if (e.status && (e.status.type === "canceled" || e.status.type === "postponed")) aflyst[e.id] = 1;
@@ -1563,9 +1584,17 @@
             if (x.k !== k) return;
             if (x.at && !x.nat) ud.fulgt++;
             var g = nyt[x.id],
-              hvad = "";
-            if (g && raaId[x.id] && x.h !== g.h && x.h === raaId[x.id].h) g = raaId[x.id];
-            if (!g) {
+              hvad = "",
+              ej = x.id >= EGNE;
+            if (ej) {
+              var T = ejTvilling(x, hent);
+              g = T && T.g;
+              if (g) har[g.id] = 1;
+              if (g && x.at && faerdig(g) && (x.hc !== T.hc || x.ac !== T.ac)) hvad = "aendret";
+            } else if (g && raaId[x.id] && x.h !== g.h && x.h === raaId[x.id].h) g = raaId[x.id];
+            if (ej && (!g || x.at || !faerdig(g))) {
+              // Sofascore har den ikke, eller resultatet er sammenlignet
+            } else if (!g) {
               var tvilling = (par[I(x)] || []).some(function (y) {
                 return Math.abs(y.t - x.t) <= 900;
               });
@@ -2250,7 +2279,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.44.0", // samme som @version
+      t = "9.45.0", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4349,11 +4378,21 @@
     function teSamme(n, x) {
       return sammeNavn(n, x) || sammeNavn(n, x, 1);
     }
+    // 9.45: Sofascore har enkelte gange en forkert vinder (3 af 815 kampe 26-29/12 2026). Ligaens eget resultat gaelder saa.
+    // ttTEret: { kamp-id: { h, hc, ac, at } }, h er hjemmespilleren, tallene hoerer til
+    function teRet(liste) {
+      var R = LS_get("ttTEret", {});
+      return liste.map(function (g) {
+        var x = R[g.id];
+        if (!x || x.h !== g.h || !faerdig(g) || (g.hc === x.hc && g.ac === x.ac)) return g;
+        return Object.assign({}, g, { hc: x.hc, ac: x.ac, w: x.hc > x.ac ? 1 : 2, s: null, ret: 1 });
+      });
+    }
     function teLiga(liste) {
       var K = teListe(),
         nu = Date.now() / 1e3;
       TELIGA = {};
-      if (!K) return liste;
+      if (!K) return teRet(liste);
       var spil = {},
         navne = {},
         set = {},
@@ -4404,7 +4443,12 @@
         S = LS_get("ttTEny", {}),
         foer = JSON.stringify(S),
         ret = {},
-        nye = [];
+        nye = [],
+        R = LS_get("ttTEret", {}),
+        Rfoer = JSON.stringify(R);
+      Object.keys(R).forEach(function (id) {
+        if (Date.now() - R[id].at > 3456e5) delete R[id];
+      });
       K.forEach(function (k) {
         var h = nr[k.hi],
           a = nr[k.ai],
@@ -4427,6 +4471,13 @@
               ac: lige ? k.sa : k.sh,
               w: k.sh > k.sa === lige ? 1 : 2,
             };
+          } else if (k.st === 3 && faerdig(g)) {
+            var ens = g.h === h,
+              hc = ens ? k.sh : k.sa,
+              ac = ens ? k.sa : k.sh;
+            if (g.hc === hc && g.ac === ac) delete R[g.id];
+            else if (teSamme(g.hn, ens ? k.h : k.a) && teSamme(g.an, ens ? k.a : k.h) && !(R[g.id] && R[g.id].hc === hc && R[g.id].ac === ac))
+              R[g.id] = { h: g.h, hc: hc, ac: ac, at: Date.now() };
           }
           return;
         }
@@ -4454,7 +4505,8 @@
         );
       });
       if (JSON.stringify(S) !== foer) LS_set("ttTEny", S);
-      return liste
+      if (JSON.stringify(R) !== Rfoer) LS_set("ttTEret", R);
+      return teRet(liste)
         .map(function (g) {
           return ret[g.id] ? Object.assign({}, g, ret[g.id]) : g;
         })
