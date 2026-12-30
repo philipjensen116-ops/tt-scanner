@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TT-scanner
 // @namespace    tt-scanner
-// @version      9.47.0
+// @version      9.47.1
 // @description  Finder bordtennisspil på Sofascore og sender dem til Telegram. Starter selv.
 // @match        https://www.sofascore.com/*
 // @exclude      https://www.sofascore.com/robots.txt
@@ -94,7 +94,7 @@
         .toLowerCase()
         .split(/[^a-z]+/)
         .filter(function (x) {
-          return x && x !== "jr" && x !== "junior" && x !== "sr";
+          return x && !/^(jr|jnr|junior|sr|snr|senior)$/.test(x);
         });
     }
     // Sofascore skriver "Langer D.", Danske Spil "Daniel Langer": alle ord skal passe, forbogstaver til hver sit ord
@@ -192,7 +192,7 @@
           return g.st === "finished" || g.st === "inprogress";
         },
         junior = function (n) {
-          return /\b(jr|junior)\b/i.test(n);
+          return /\b(jr|jnr|junior)\b/i.test(n) ? 1 : /\b(snr|senior)\b/i.test(n) ? 2 : 0;
         },
         ens = function (x, y) {
           return junior(x) === junior(y) && (sammeNavn(x, y, 1) || sammeNavn(y, x, 1));
@@ -2279,7 +2279,7 @@
     }
 
     var e = "tt-scanner-panel9",
-      t = "9.47.0", // samme som @version
+      t = "9.47.1", // samme som @version
       n = document.getElementById(e);
     if (!n || (window.__ttScanTimer9 && clearInterval(window.__ttScanTimer9), n.remove(), window.__ttVer !== t)) {
       window.__ttVer = t;
@@ -4160,14 +4160,28 @@
           spil = {},
           nr = {},
           antal = {},
-          med = {};
+          med = {},
+          set = {};
         liste.forEach(function (g) {
           navne[g.h] = g.hn;
           navne[g.a] = g.an;
         });
+        // 9.47.1: foerst kampe, som begge steder har, med samme to navne paa samme tid. To hos Sofascore kan have samme navn (Strnad J.)
         P.kampe.forEach(function (k) {
           spil[k.hi] = k.h;
           spil[k.ai] = k.a;
+          var fundet = {};
+          liste.forEach(function (g) {
+            if (g.egen || Math.abs(g.t - k.t) > 1500) return;
+            if (sammeNavn(g.hn, k.h) && sammeNavn(g.an, k.a)) fundet[g.h + "|" + g.a] = 1;
+            if (sammeNavn(g.hn, k.a) && sammeNavn(g.an, k.h)) fundet[g.a + "|" + g.h] = 1;
+          });
+          var F = Object.keys(fundet);
+          if (F.length !== 1) return;
+          [k.hi, k.ai].forEach(function (p, i) {
+            var q = F[0].split("|")[i];
+            (set[p] = set[p] || {})[q] = 1;
+          });
         });
         egne().forEach(function (x) {
           nr[x.hi] = x.h;
@@ -4175,9 +4189,11 @@
         });
         // spillerens id og navn hos Sofascore, hvis navnet passer paa praecis een. Ellers ligaens nummer med minus foran
         Object.keys(spil).forEach(function (p) {
-          var L = Object.keys(navne).filter(function (q) {
-            return sammeNavn(navne[q], spil[p]);
-          });
+          var L = Object.keys(set[p] || {});
+          if (L.length !== 1)
+            L = Object.keys(navne).filter(function (q) {
+              return sammeNavn(navne[q], spil[p]);
+            });
           if (L.length === 1) nr[p] = +L[0];
           else if (L.length || !(nr[p] > 0)) nr[p] = -p;
         });
